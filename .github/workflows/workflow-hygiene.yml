@@ -17,11 +17,13 @@ on:
     paths:
       - '.github/workflows/**'
       - 'tools/workflow_runner_audit.py'
+      - 'tools/workflow_budget_audit.py'
   pull_request:
     branches: [main]
     paths:
       - '.github/workflows/**'
       - 'tools/workflow_runner_audit.py'
+      - 'tools/workflow_budget_audit.py'
   workflow_dispatch: {}
 
 # A newer push/PR-update to the same ref does not cancel a run in flight; one
@@ -40,6 +42,7 @@ jobs:
     # Hosted on purpose: this job reads untrusted workflow text on pull_request,
     # so it must never be the thing it is guarding against.
     runs-on: ubuntu-22.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
 
@@ -73,3 +76,17 @@ jobs:
         # anything builds. Hosted here, like the gate above, so it judges the
         # self-hosted lane from outside it (docs/tech-debt.md TD-51).
         run: python3 tools/workflow_logdir_audit.py --check
+
+      - name: Hang-bound gate self-test
+        # Same order and the same reason as above: a scan that passes because
+        # the analyzer was broken is a vacuous green, so the self-test pins that
+        # a missing, out-of-range or non-literal bound still fires.
+        run: python3 tools/workflow_budget_audit.py --self-test
+
+      - name: Hang-bound gate
+        # Fails if a job lacks `timeout-minutes` (the platform default is 360
+        # minutes, so a hung job would hold its runner and, under
+        # `cancel-in-progress: false`, its concurrency group for six hours) or a
+        # `strategy.matrix` lacks `max-parallel` (it would take every free runner
+        # of the account's shared 20-job pool).
+        run: python3 tools/workflow_budget_audit.py --check

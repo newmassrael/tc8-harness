@@ -88,6 +88,17 @@ if ! python3 "$HERE/../tools/workflow_runner_audit.py" --check >/dev/null; then
     exit 1
 fi
 
+# Hang bound: every workflow job declares `timeout-minutes` and every matrix
+# `max-parallel`. Without them a hung job keeps its runner (and, under
+# `cancel-in-progress: false`, its concurrency group) for the platform default
+# of 360 minutes, and a matrix takes every free runner of the account's shared
+# 20-job pool. Pure-Python; the same check runs in workflow-hygiene.yml.
+if ! python3 "$HERE/../tools/workflow_budget_audit.py" --check >/dev/null; then
+    echo "pre-commit: workflow hang-bound gate FAILED — details:" >&2
+    python3 "$HERE/../tools/workflow_budget_audit.py" --check >&2
+    exit 1
+fi
+
 # Debt-register well-formedness. Not the debt COUNT — a commit is free to leave
 # open work — but the register that counts it must stay readable: every entry
 # classified, every open one carrying a closing condition, the accepted-debt

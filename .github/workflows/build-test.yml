@@ -37,6 +37,7 @@ jobs:
   orchestrator:
     name: orchestrator build + test + extra_expect parity
     runs-on: ubuntu-22.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
 
@@ -51,6 +52,7 @@ jobs:
   sce-pin:
     name: SCE pin is reachable from upstream
     runs-on: ubuntu-22.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
 
@@ -68,6 +70,7 @@ jobs:
   build:
     name: build + ctest + spec-coverage gate
     runs-on: ubuntu-22.04
+    timeout-minutes: 60
     env:
       # Embed SCE via third_party/sce/ instead of find_package; no
       # external SCE install needed. Keeps CI self-contained on a
@@ -398,6 +401,7 @@ jobs:
   container:
     name: tester container image builds + runs
     runs-on: ubuntu-22.04
+    timeout-minutes: 105
     steps:
       - uses: actions/checkout@v5
         with:

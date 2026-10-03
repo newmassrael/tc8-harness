@@ -25,6 +25,7 @@ jobs:
   build:
     name: sanitize + build
     runs-on: ubuntu-22.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
 
@@ -94,6 +95,7 @@ jobs:
     name: deploy to GitHub Pages
     needs: build
     runs-on: ubuntu-22.04
+    timeout-minutes: 10
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
