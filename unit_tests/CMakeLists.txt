@@ -1,13 +1,23 @@
 # Unit tests (GoogleTest). TC8 SCXML state-machine cases live in tests/
 # at the repo root; this directory is for C++-level harness unit tests.
 
-# GoogleTest pulled in via FetchContent so the build is hermetic across
-# distros (Ubuntu's libgtest-dev ships sources only; RHEL/macOS have
-# their own quirks). Pinned tag avoids silent upstream API drift.
+# GoogleTest at one pinned tag, from wherever the build environment holds it.
+# An installed GoogleTest of exactly that version is taken first (CMake 3.24+:
+# FIND_PACKAGE_ARGS); the environment flake.nix declares installs it, so a build
+# there fetches nothing at configure time. Anywhere else FetchContent clones the
+# tag, as before (Ubuntu's libgtest-dev ships sources only, and a distribution's
+# installed GoogleTest is some other version, which EXACT turns away). Both
+# routes define the same GTest:: targets the tests link. flake.nix checks that
+# the tag here and the commit it builds name the same release.
 include(FetchContent)
+set(_tc8_gtest_find_package "")
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.24)
+    set(_tc8_gtest_find_package FIND_PACKAGE_ARGS 1.14.0 EXACT CONFIG NAMES GTest)
+endif()
 FetchContent_Declare(googletest
     GIT_REPOSITORY https://github.com/google/googletest.git
     GIT_TAG        v1.14.0
+    ${_tc8_gtest_find_package}
 )
 # Prevent GoogleTest from overriding the parent project's compiler /
 # linker settings on Windows. No-op on Linux but harmless.
