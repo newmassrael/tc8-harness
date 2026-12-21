@@ -102,8 +102,7 @@ tc8_add_unit_test(spec_steps_test)
 tc8_add_unit_test(bpf_filter_test)
 # bpf_filter_test pcap_compiles every group filter to prove the VLAN-aware
 # wrap is valid libpcap syntax, so it links libpcap.
-target_include_directories(bpf_filter_test PRIVATE ${PCAP_INCLUDE_DIR})
-target_link_libraries(bpf_filter_test PRIVATE ${PCAP_LIBRARY})
+target_link_libraries(bpf_filter_test PRIVATE libpcap::libpcap)
 # Capture-loss accounting (tc8::CaptureStats + PcapSource::stats()). Exercises
 # PcapSource out of the shared testable lib, so it pins the same translation unit
 # the main binary runs, and links libpcap for it exactly as bpf_filter_test does
@@ -115,19 +114,17 @@ tc8_add_unit_test(capture_stats_test)
 # Link outages: the tracker, the window-bounded completeness claim, and the timer
 # that brings a bounced tester link back up (sce_integration/tester_link.h).
 tc8_add_unit_test(link_outage_test)
-target_include_directories(capture_stats_test PRIVATE ${PCAP_INCLUDE_DIR})
 target_compile_definitions(capture_stats_test PRIVATE
     TC8_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
-target_link_libraries(capture_stats_test PRIVATE ${PCAP_LIBRARY})
+target_link_libraries(capture_stats_test PRIVATE libpcap::libpcap)
 
 # The state stream's passive frame observer: the header reader and the tap thread, over
 # the committed decode fixture (a live handle needs a privilege this suite lacks; the
 # on/off comparison against a real run covers the rest).
 tc8_add_unit_test(frame_tap_test)
-target_include_directories(frame_tap_test PRIVATE ${PCAP_INCLUDE_DIR})
 target_compile_definitions(frame_tap_test PRIVATE
     TC8_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
-target_link_libraries(frame_tap_test PRIVATE ${PCAP_LIBRARY})
+target_link_libraries(frame_tap_test PRIVATE libpcap::libpcap)
 
 # The stimulus-axis twin of capture_stats_test above: a verdict rests on both
 # "could we have observed it" and "did the stimulus actually happen", and this
@@ -458,11 +455,9 @@ if(TARGET tc8_testability_server)
         ${PROJECT_SOURCE_DIR}/src/cli/commands/signal_handler.cpp
         ${PROJECT_SOURCE_DIR}/src/harness/packet_pipeline.cpp)
     target_include_directories(capture_link_outage_privileged_test PRIVATE
-        ${PROJECT_SOURCE_DIR}/src/cli/commands/include
-        ${LIBTINS_INCLUDE_DIR}
-        ${PCAP_INCLUDE_DIR})
+        ${PROJECT_SOURCE_DIR}/src/cli/commands/include)
     target_link_libraries(capture_link_outage_privileged_test PRIVATE
-        tc8_testability_server sce_base ${LIBTINS_LIBRARY} ${PCAP_LIBRARY})
+        tc8_testability_server sce_base libtins::libtins libpcap::libpcap)
     add_test(NAME capture_link_outage_privileged
         COMMAND ${PROJECT_SOURCE_DIR}/scripts/run-netns-test.sh
             $<TARGET_FILE:capture_link_outage_privileged_test>
@@ -559,19 +554,17 @@ tc8_add_unit_test(absence_qualification_test)
 
 # The 802.1Q round-trip test decodes the builder's output with libtins —
 # the same decoder the live dissector uses — so it links libtins on top
-# of the shared testable library. (LIBTINS_* are set by the top-level
-# find_path/find_library before unit_tests/ is added.)
+# of the shared testable library. (libtins::libtins is declared by the top-level
+# CMakeLists.txt before unit_tests/ is added.)
 tc8_add_unit_test(dot1q_test)
-target_include_directories(dot1q_test PRIVATE ${LIBTINS_INCLUDE_DIR})
-target_link_libraries(dot1q_test PRIVATE ${LIBTINS_LIBRARY})
+target_link_libraries(dot1q_test PRIVATE libtins::libtins)
 
 # packet_pipeline_test drives the real dissect pipeline (packet_pipeline.cpp is
 # not in tc8_harness_core) with libtins-built TCP frames to pin the
 # reliable-transport SOME/IP frame timestamp (observed_ts_us) fix.
 tc8_add_unit_test(packet_pipeline_test)
 target_sources(packet_pipeline_test PRIVATE ${PROJECT_SOURCE_DIR}/src/harness/packet_pipeline.cpp)
-target_include_directories(packet_pipeline_test PRIVATE ${LIBTINS_INCLUDE_DIR})
-target_link_libraries(packet_pipeline_test PRIVATE ${LIBTINS_LIBRARY})
+target_link_libraries(packet_pipeline_test PRIVATE libtins::libtins)
 
 # What an adopted background service sees while a stimulus awaits an observation
 # (tc8/pollable_service.h), through the production path: the CLI capture pump, the
@@ -587,12 +580,10 @@ target_sources(run_capture_test PRIVATE
     ${PROJECT_SOURCE_DIR}/src/cli/commands/signal_handler.cpp
     ${PROJECT_SOURCE_DIR}/src/harness/packet_pipeline.cpp)
 target_include_directories(run_capture_test PRIVATE
-    ${PROJECT_SOURCE_DIR}/src/cli/commands/include
-    ${LIBTINS_INCLUDE_DIR}
-    ${PCAP_INCLUDE_DIR})
+    ${PROJECT_SOURCE_DIR}/src/cli/commands/include)
 target_compile_definitions(run_capture_test PRIVATE
     TC8_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
-target_link_libraries(run_capture_test PRIVATE sce_base ${LIBTINS_LIBRARY} ${PCAP_LIBRARY})
+target_link_libraries(run_capture_test PRIVATE sce_base libtins::libtins libpcap::libpcap)
 
 # SOMEIP_ETS_097's reconnect attribution: the case's own machine and dispatch,
 # generated from its committed SCXML, driven through the arms the reference DUT

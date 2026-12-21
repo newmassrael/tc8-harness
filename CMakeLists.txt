@@ -251,8 +251,8 @@ if(TC8_BUILD_MOCK_DUT)
 endif()
 
 # libpcap + libtins — the packet capture/dissection stack. Consumed by the tester
-# and by the capture/dissection unit tests (which read the PCAP_*/LIBTINS_*
-# variables set here), so gate the probe on either. A mock-DUT-only or SDK-only
+# and by the capture/dissection unit tests (which link the two targets declared
+# here), so gate the probe on either. A mock-DUT-only or SDK-only
 # configure needs neither.
 if(TC8_BUILD_HARNESS OR TC8_BUILD_UNIT_TESTS)
     find_path(PCAP_INCLUDE_DIR NAMES pcap/pcap.h pcap.h)
@@ -266,6 +266,22 @@ if(TC8_BUILD_HARNESS OR TC8_BUILD_UNIT_TESTS)
     if(NOT LIBTINS_INCLUDE_DIR OR NOT LIBTINS_LIBRARY)
         message(FATAL_ERROR "libtins not found — install libtins-dev")
     endif()
+
+    # Each library is consumed only through an IMPORTED target, whose headers reach
+    # a consumer as system headers (-isystem), as they do from /usr/include. A plain
+    # -I would hold them to this project's -Werror warnings, and it would also take
+    # the system status away from every other library in the same directory: GCC
+    # treats a directory named by both -I and -isystem as -I. In a prefix holding a
+    # whole stack (a Nix environment, a /usr/local install) that is Boost's headers
+    # too, which then fail the build in a file this project did not write.
+    add_library(libpcap::libpcap UNKNOWN IMPORTED)
+    set_target_properties(libpcap::libpcap PROPERTIES
+        IMPORTED_LOCATION "${PCAP_LIBRARY}"
+        INTERFACE_INCLUDE_DIRECTORIES "${PCAP_INCLUDE_DIR}")
+    add_library(libtins::libtins UNKNOWN IMPORTED)
+    set_target_properties(libtins::libtins PROPERTIES
+        IMPORTED_LOCATION "${LIBTINS_LIBRARY}"
+        INTERFACE_INCLUDE_DIRECTORIES "${LIBTINS_INCLUDE_DIR}")
 endif()
 
 # tc8_harness_core — the dependency-light harness internals shared by the tester
@@ -273,8 +289,8 @@ endif()
 # SCE case registry + spec inventory, and the socket responders). Built in its own
 # component dir — which aggregates the library's four single-owner subtrees (capture/,
 # cli/, sce_integration/, stimulus/responders/) — only when the tester or the unit
-# tests are; an SDK-only configure needs none of it. PCAP_INCLUDE_DIR (found above)
-# is inherited by the subdir scope.
+# tests are; an SDK-only configure needs none of it. libpcap::libpcap (declared above)
+# is visible in the subdir scope.
 if(TC8_BUILD_HARNESS OR TC8_BUILD_UNIT_TESTS)
     add_subdirectory(src/harness_core)
 endif()

@@ -862,8 +862,6 @@ target_include_directories(tc8-harness PRIVATE
     ${PROJECT_SOURCE_DIR}/include
     ${PROJECT_SOURCE_DIR}/third_party/CLI11
     ${TC8_CASE_GEN_DIR}
-    ${PCAP_INCLUDE_DIR}
-    ${LIBTINS_INCLUDE_DIR}
 )
 target_link_libraries(tc8-harness PRIVATE
     tc8_someiptp
@@ -898,8 +896,8 @@ target_link_libraries(tc8-harness PRIVATE
     # DUT through exactly the client an out-of-tree consumer gets.
     tc8_testability_client
     Threads::Threads
-    ${PCAP_LIBRARY}
-    ${LIBTINS_LIBRARY}
+    libpcap::libpcap
+    libtins::libtins
 )
 # Out-of-tree case dependencies (TC8_EXTRA_CASE_LIBS). Applied after the base set so
 # a consumer's library can resolve against it; empty for every in-tree configure, so

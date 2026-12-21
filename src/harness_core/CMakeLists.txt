@@ -12,8 +12,8 @@
 # single-owner subtrees (capture/, cli/, sce_integration/, stimulus/responders/) into
 # one build definition, named by ${PROJECT_SOURCE_DIR} path so no second add_library
 # can drift. Processed only under the (TC8_BUILD_HARNESS OR TC8_BUILD_UNIT_TESTS)
-# guard at the add_subdirectory site, and PCAP_INCLUDE_DIR is inherited from the
-# top-level find_package.
+# guard at the add_subdirectory site, and libpcap::libpcap is declared by the
+# top-level CMakeLists.txt.
 add_library(tc8_harness_core STATIC
     ${PROJECT_SOURCE_DIR}/src/capture/bpf_filter.cpp
     ${PROJECT_SOURCE_DIR}/src/capture/frame_summary.cpp
@@ -44,16 +44,16 @@ add_library(tc8_harness_core STATIC
 # tc8_stimulus's builder headers); src/capture/include and src/cli/include (its
 # capture/ headers and cli/ helpers expect_parser + packet_summary; the tester-side
 # cli/ command headers live under src/cli/commands/include, not exposed here); and
-# include/ for the tc8/ namespace. PRIVATE pcap headers for the capture sources
-# (pcap_source / bpf_filter) — a test that #includes one adds its own.
+# include/ for the tc8/ namespace. libpcap PRIVATE for the capture sources
+# (pcap_source / bpf_filter) — a test that #includes one links it itself.
 target_include_directories(tc8_harness_core
     PUBLIC
         $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/src/sce_integration/include>
         $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/src/stimulus/responders/include>
         $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/src/capture/include>
         $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/src/cli/include>
-        $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
-    PRIVATE ${PCAP_INCLUDE_DIR})
+        $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>)
+target_link_libraries(tc8_harness_core PRIVATE libpcap::libpcap)
 # tc8_stimulus: the responders drive the stateless builders (tcp_server →
 # tcp_segment_builder, arp_responder → arp_builder, …) and it carries tc8_wire /
 # tc8_someiptp / Threads transitively. tc8_testability_client: the case runner and
