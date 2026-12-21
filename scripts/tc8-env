@@ -28,6 +28,15 @@
 #   scripts/tc8-env ref [<key>]
 #       Print the image reference nix/image.lock holds for <key> (default: the
 #       environment, x86_64-linux).
+#
+#   --privileged, before 'run' or 'script', runs the command as the container's root
+#   with every capability and the host's devices: the wire lanes, which build network
+#   namespaces, veth pairs and tap devices and capture on them. They are made inside the
+#   container's own network namespace, never the host's. With rootless Docker the
+#   container's root is the caller, so what the run writes in the tree is the caller's;
+#   with a rootful daemon it is root's, as under sudo. Such a run builds nothing: the
+#   cache directory is not mounted and HOME is the container's own, so no root-owned
+#   file lands in the caller's cache.
 set -euo pipefail
 
 root="$(git rev-parse --show-toplevel)"
@@ -71,15 +80,19 @@ run() {
     esac
     local image cache name user
     image="${TC8_ENV_IMAGE:-$(ref "$system")}"
-    cache="${XDG_CACHE_HOME:-$HOME/.cache}"
-    mkdir -p "$cache/tc8-env/home"
-    local args=(--rm --init
-        -v "$root:$root" -v "$cache:$cache" -w "$PWD"
-        -e "HOME=$cache/tc8-env/home" -e "XDG_CACHE_HOME=$cache"
-        -e "CARGO_HOME=$cache/tc8-env/cargo")
-    user="$(user_args)"
-    if [ -n "$user" ]; then
-        args+=("$user")
+    local args=(--rm --init -v "$root:$root" -w "$PWD")
+    if [ "$privileged" = 1 ]; then
+        args+=(--privileged -e HOME=/root)
+    else
+        cache="${XDG_CACHE_HOME:-$HOME/.cache}"
+        mkdir -p "$cache/tc8-env/home"
+        args+=(-v "$cache:$cache"
+            -e "HOME=$cache/tc8-env/home" -e "XDG_CACHE_HOME=$cache"
+            -e "CARGO_HOME=$cache/tc8-env/cargo")
+        user="$(user_args)"
+        if [ -n "$user" ]; then
+            args+=("$user")
+        fi
     fi
     # Standard input always reaches the command ('script' sends the script on it); a
     # terminal only when there is one on both sides.
@@ -106,7 +119,8 @@ run_nix() {
         nix --extra-experimental-features 'nix-command flakes' "$@"
         return
     fi
-    local image volume name
+    local image volume name path
+    local trusted=("$root")
     image="$(ref nix)"
     volume="tc8-nix-${image##*sha256:}"
     volume="${volume:0:20}"
@@ -119,11 +133,20 @@ max-jobs = 2")
             args+=(-e "$name")
         fi
     done
-    # The container runs Nix as its root, which owns neither this tree nor its git
-    # directory; git (and Nix's own git reader) trust the tree only by name.
+    # The container runs Nix as its root. Under a rootful daemon that is not the
+    # owner of this tree, its submodules or their git directories, and git (and
+    # Nix's own git reader) trust a repository it does not own only by name: the
+    # tree and each submodule .gitmodules declares.
+    while read -r _ path; do
+        trusted+=("$root/$path")
+    done < <(git -C "$root" config --file .gitmodules --get-regexp '^submodule\..*\.path$' || true)
     docker run "${args[@]}" "$image" \
-        sh -c 'git config --global --add safe.directory "$1" && shift && exec nix "$@"' \
-        sh "$root" "$@"
+        sh -c 'n=$1; shift
+            while [ "$n" -gt 0 ]; do
+                git config --global --add safe.directory "$1"; shift; n=$((n - 1))
+            done
+            exec nix "$@"' \
+        sh "${#trusted[@]}" "${trusted[@]}" "$@"
 }
 
 load() {
@@ -139,6 +162,16 @@ load() {
     fi | awk '/^Loaded image: / { print $3; found = 1 } END { exit !found }'
 }
 
+privileged=0
+if [ "${1:-}" = --privileged ]; then
+    privileged=1
+    shift
+    case "${1:-}" in
+        run | script) ;;
+        *) die "--privileged goes before 'run' or 'script'" ;;
+    esac
+fi
+
 case "${1:-}" in
     run) shift; run "$@" ;;
     image)
@@ -153,5 +186,5 @@ case "${1:-}" in
         ;;
     load) load ;;
     ref) ref "${2:-$system}" ;;
-    *) die "usage: tc8-env run [--] <command...> | script <file> | image <command> | nix <args...> | load | ref [<key>]" ;;
+    *) die "usage: tc8-env [--privileged] run [--] <command...> | [--privileged] script <file> | image <command> | nix <args...> | load | ref [<key>]" ;;
 esac

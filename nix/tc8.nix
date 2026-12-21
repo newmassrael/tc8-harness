@@ -216,7 +216,9 @@ let
   };
 
   # What a build, a test run and the on-wire suites need. The orchestrator's netns
-  # topology drives iproute2, sysctl, ethtool, ping, unshare and mount.
+  # topology drives iproute2, sysctl, ethtool, ping, unshare and mount; the ssh-remote
+  # fixture ssh and sshd; the harness iptables, for the tester-side suppression chain
+  # (tester_stimulus_chain.h).
   tools = with pkgs; [
     stdenv.cc stdenv.cc.bintools cmake gnumake ninja pkg-config ccache
     python3 git openssh cacert jq
@@ -224,7 +226,7 @@ let
     gnupatch quilt gzip gnutar xz unzip curl file
     libpcap libtins
     cargo rustc
-    iproute2 procps ethtool iputils util-linux libcap tcpdump
+    iproute2 procps ethtool iputils util-linux libcap tcpdump iptables
   ];
 
   repository = "https://github.com/newmassrael/tc8-harness";
@@ -348,13 +350,25 @@ let
   # programs a caller looks for before it starts the container are on the image's own
   # PATH: GNU make 4.4 and ninja there are what let a runner hand the build its
   # jobserver, instead of the build fixing its parallelism when it starts.
-  imageContents = [ env pkgs.dockerTools.fakeNss pkgs.dockerTools.usrBinEnv ];
+  # sshd, which the ssh-remote topology's verification fixture starts, refuses to run
+  # without its privilege-separation user.
+  nss = pkgs.dockerTools.fakeNss.override {
+    extraPasswdLines = [ "sshd:x:74:74:sshd privilege separation:/var/empty:/bin/false" ];
+    extraGroupLines = [ "sshd:x:74:" ];
+  };
+  imageContents = [ env nss pkgs.dockerTools.usrBinEnv ];
   image = pkgs.dockerTools.buildLayeredImage {
     name = "tc8-harness-env";
     contents = imageContents;
+    # /var/run is /run and /var/lock is /run/lock, as the FHS has them: iproute2
+    # keeps the names of network namespaces under /var/run/netns, and the lwIP
+    # fixture takes its lock in /var/lock.
     extraCommands = ''
       mkdir -p -m 1777 tmp
-      mkdir -p root
+      mkdir -p root run
+      mkdir -p -m 1777 run/lock
+      ln -s ../run var/run
+      ln -s ../run/lock var/lock
     '';
     config = {
       Env = [ "PATH=/bin" "HOME=/root" ]
