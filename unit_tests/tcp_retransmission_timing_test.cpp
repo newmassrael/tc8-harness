@@ -1,11 +1,14 @@
-// The retransmission window policy (tcp_retransmission_timing.h) and the growth
-// property TCP_RETRANSMISSION_TO_04 grades (TcpRetransmissionSeriesCaptured).
+// The retransmission window policy (tcp_retransmission_timing.h), the wait for the
+// DUT's retransmission counter (tcp_retransmission_series.h) and the growth property
+// TCP_RETRANSMISSION_TO_04 grades (TcpRetransmissionSeriesCaptured).
 #include <chrono>
 #include <cstdint>
+#include <optional>
 
 #include <gtest/gtest.h>
 
 #include "sce_integration/tcp_case_captured.h"
+#include "sce_integration/tcp_retransmission_series.h"
 #include "sce_integration/tcp_retransmission_timing.h"
 
 namespace {
@@ -87,6 +90,81 @@ TEST(TcpRetransmissionTo04Growth, TheDutsCountTellsACaptureMissFromSilence) {
     c.missed_query_valid = false;
     c.missed_retransmits = 5;
     EXPECT_FALSE(c.retransmission_missed_by_capture());
+}
+
+// A counter the DUT answers but keeps below the wire is told from one that cannot be read.
+TEST(TcpRetransmissionTo04Growth, TheDutsCounterBehindTheWireIsItsOwnFinding) {
+    ::tc8::TcpRetransmissionSeriesCaptured c;
+    EXPECT_FALSE(c.retransmission_count_behind_wire());
+    c.count_behind_wire_phase = 3;
+    EXPECT_TRUE(c.retransmission_count_behind_wire());
+}
+
+namespace counter {
+
+using ::tc8::sce::DutTcpInfo;
+using ::tc8::sce::tcp::awaitRetransmissionCount;
+using ::tc8::sce::tcp::RetransmissionCount;
+
+DutTcpInfo counting(std::uint8_t retransmits, std::uint32_t rto_us) {
+    DutTcpInfo i;
+    i.retransmits = retransmits;
+    i.rto_us = rto_us;
+    return i;
+}
+
+}  // namespace counter
+
+// A tail loss probe puts the wire one copy ahead of the counter: the read that counts k
+// comes some reads after the copy, and it is the read whose RTO is kept.
+TEST(RetransmissionCount, WaitsForTheCounterToReachTheCopyTheWireShowed) {
+    using namespace counter;
+    int reads = 0;
+    const auto got = awaitRetransmissionCount(
+        [&reads]() -> std::optional<DutTcpInfo> {
+            ++reads;
+            return reads < 4 ? counting(1, 402000) : counting(2, 804000);
+        },
+        2, milliseconds(1000), milliseconds(1));
+    EXPECT_EQ(got.outcome, RetransmissionCount::Counted);
+    EXPECT_EQ(got.info.retransmits, 2);
+    EXPECT_EQ(got.info.rto_us, 804000U);
+    EXPECT_EQ(reads, 4);
+}
+
+// The counter answers and stays below k for the whole window: behind the wire, with the
+// last count it showed.
+TEST(RetransmissionCount, ACounterThatStaysBelowIsBehindTheWire) {
+    using namespace counter;
+    const auto got = awaitRetransmissionCount(
+        []() -> std::optional<DutTcpInfo> { return counting(1, 402000); }, 2, milliseconds(20),
+        milliseconds(1));
+    EXPECT_EQ(got.outcome, RetransmissionCount::BehindTheWire);
+    EXPECT_EQ(got.info.retransmits, 1);
+}
+
+// No read answers: unreadable, which the case grades as a test system fault.
+TEST(RetransmissionCount, NoAnswerIsUnreadable) {
+    using namespace counter;
+    const auto got = awaitRetransmissionCount(
+        []() -> std::optional<DutTcpInfo> { return std::nullopt; }, 1, milliseconds(20),
+        milliseconds(1));
+    EXPECT_EQ(got.outcome, RetransmissionCount::Unreadable);
+}
+
+// One answer in the window is enough to say the counter is behind, not unreadable.
+TEST(RetransmissionCount, OneAnswerMakesItBehindNotUnreadable) {
+    using namespace counter;
+    int reads = 0;
+    const auto got = awaitRetransmissionCount(
+        [&reads]() -> std::optional<DutTcpInfo> {
+            ++reads;
+            if (reads == 2) return counting(0, 201000);
+            return std::nullopt;
+        },
+        1, milliseconds(20), milliseconds(1));
+    EXPECT_EQ(got.outcome, RetransmissionCount::BehindTheWire);
+    EXPECT_EQ(got.info.retransmits, 0);
 }
 
 // Karn: the second segment goes out under twice the RTO the first went out under,

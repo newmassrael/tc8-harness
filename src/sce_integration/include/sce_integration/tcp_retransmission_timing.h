@@ -31,7 +31,9 @@ namespace tc8::sce::tcp {
 // conforming sender can need: RFC 6298 §2.5 lets a sender cap its RTO at any value of
 // at least 60 s, so a window sized for 60 s with the same room covers every sender
 // that caps there, and keeps a sender that never retransmits from holding a case
-// longer than that.
+// longer than that. The same window bounds the wait for the DUT's counter to count a
+// retransmission the wire already showed (tcp_retransmission_series.h): a sender that
+// sent a tail loss probe counts its next retransmission up to one RTO after the wire.
 inline constexpr std::chrono::microseconds kRfc6298MinimumRtoCap{60'000'000};
 inline constexpr std::chrono::microseconds kRfc1122InitialRto{3'000'000};
 inline constexpr std::chrono::microseconds kRetransmissionTimerSlack{1'000'000};

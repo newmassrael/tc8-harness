@@ -125,6 +125,11 @@ private:
 //     means the capture missed it; a count at it means the DUT did not retransmit.
 //   - initial_rto_valid / initial_rto_us: the DUT's RTO read once the segment was out,
 //     before any retransmission (the timer the first retransmission waits on).
+//   - count_behind_wire_phase / count_behind_wire_retransmits: the retransmission (1..3)
+//     after which the DUT's counter answered and stayed below the wire for its whole RTO
+//     window, and the count it last showed; 0 when that never happened. The wire may be
+//     one copy ahead of the counter (a tail loss probe, tcp_retransmission_series.h), never
+//     a whole RTO longer, so no RTO of the DUT's can be paired with that retransmission.
 struct TcpRetransmissionSeriesCaptured : TcpCaptured {
     std::array<std::int64_t, 4> segment_ts_us{};
     std::uint8_t retransmissions_seen = 0;
@@ -132,6 +137,8 @@ struct TcpRetransmissionSeriesCaptured : TcpCaptured {
     std::uint8_t missed_retransmits = 0;
     bool initial_rto_valid = false;
     std::uint32_t initial_rto_us = 0;
+    std::uint8_t count_behind_wire_phase = 0;
+    std::uint8_t count_behind_wire_retransmits = 0;
 
     bool rto_increasing_2() const noexcept { return ut_tcpi_p2_rto_us > ut_tcpi_p1_rto_us; }
     bool rto_increasing_3() const noexcept { return ut_tcpi_p3_rto_us > ut_tcpi_p2_rto_us; }
@@ -145,6 +152,8 @@ struct TcpRetransmissionSeriesCaptured : TcpCaptured {
     bool retransmission_missed_by_capture() const noexcept {
         return missed_query_valid && missed_retransmits > retransmissions_seen;
     }
+    // The DUT's counter stayed below a retransmission the wire showed.
+    bool retransmission_count_behind_wire() const noexcept { return count_behind_wire_phase != 0; }
 };
 
 inline void appendCapturedJson(std::string &out, const TcpRetransmissionSeriesCaptured &c) {
@@ -158,6 +167,8 @@ inline void appendCapturedJson(std::string &out, const TcpRetransmissionSeriesCa
     ::tc8::sce::appendUintJson(out, ",\"rto1_us\":", c.ut_tcpi_p1_rto_us);
     ::tc8::sce::appendUintJson(out, ",\"rto2_us\":", c.ut_tcpi_p2_rto_us);
     ::tc8::sce::appendUintJson(out, ",\"rto3_us\":", c.ut_tcpi_p3_rto_us);
+    ::tc8::sce::appendUintJson(out, ",\"count_behind_wire_phase\":", c.count_behind_wire_phase);
+    ::tc8::sce::appendUintJson(out, ",\"count_behind_wire_retransmits\":", c.count_behind_wire_retransmits);
     out.append("}");
 }
 
@@ -191,6 +202,8 @@ inline void appendCapturedJson(std::string &out, const TcpKarnCaptured &c) {
     ::tc8::sce::appendI64Json(out, ",\"retransmission1_ts_us\":", c.segment_ts_us[1]);
     ::tc8::sce::appendUintJson(out, ",\"rto1_us\":", c.ut_tcpi_p1_rto_us);
     ::tc8::sce::appendUintJson(out, ",\"second_segment_rto_us\":", c.ut_tcpi_p2_rto_us);
+    ::tc8::sce::appendUintJson(out, ",\"count_behind_wire_phase\":", c.count_behind_wire_phase);
+    ::tc8::sce::appendUintJson(out, ",\"count_behind_wire_retransmits\":", c.count_behind_wire_retransmits);
     out.append("}");
 }
 

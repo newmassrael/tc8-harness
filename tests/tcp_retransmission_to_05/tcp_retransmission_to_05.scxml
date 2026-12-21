@@ -32,6 +32,8 @@
 
   Verdict order (first matching transition wins, W3C SCXML §3.13):
     - the DUT's SYN was not seen                    -> inconclusive
+    - the DUT's counter stayed below a retransmission the wire showed
+      for the DUT's whole RTO                      -> inconclusive (counter)
     - a retransmission window elapsed unseen while the DUT counts more
       retransmissions than the wire showed          -> inconclusive (capture)
     - a retransmission window elapsed unseen and the DUT's counter could
@@ -72,6 +74,9 @@
     <transition event="evaluate"
                 cond="cpp:not captured.ut_handshake_completed"
                 target="inconclusive_handshake_did_not_complete"/>
+    <transition event="evaluate"
+                cond="cpp:captured.retransmission_count_behind_wire()"
+                target="inconclusive_retransmission_count_behind_wire"/>
     <transition event="evaluate"
                 cond="cpp:captured.retransmissions_seen &lt; 3 and captured.retransmission_missed_by_capture()"
                 target="inconclusive_retransmission_not_captured"/>
@@ -123,6 +128,12 @@
   <final id="inconclusive_retransmission_not_captured">
     <donedata>
       <content>{"verdict":"inconclusive","reason":"dut_counted_a_retransmission_the_capture_did_not_show","role":"property_unobserved"}</content>
+    </donedata>
+  </final>
+
+  <final id="inconclusive_retransmission_count_behind_wire">
+    <donedata>
+      <content>{"verdict":"inconclusive","reason":"dut_did_not_count_a_retransmission_the_wire_showed","role":"property_unobserved"}</content>
     </donedata>
   </final>
 

@@ -29,12 +29,24 @@
     sender with a 3 s initial RTO without a verdict, its third
     retransmission due 10 s after the second.
 
+  Which RTO belongs to which retransmission:
+    the DUT's own counter says, not the order of copies on the wire. A
+    Linux sender with SACK sends a tail loss probe (RFC 8985 §7) before
+    its first RTO expires; the probe is a copy the counter does not count
+    and the RTO does not back off for, so the wire runs one copy ahead of
+    the counter. After each copy seen, the RTO is read once the counter
+    reaches that retransmission's number, waited for as long as the DUT's
+    RTO says (tcp_retransmission_series.h), so the values graded are the
+    RTOs after the first, second and third RTO expiry either way.
+
   Verdict order (first matching transition wins, W3C SCXML §3.13): the
   precondition, then the observation, then the DUT's count, then the
   growth property.
     - handshake not completed                       -> inconclusive
     - the data segment was not seen                 -> inconclusive
       (the stimulus also records it as unperformed)
+    - the DUT's counter stayed below a retransmission the wire showed
+      for the DUT's whole RTO                      -> inconclusive (counter)
     - a retransmission window elapsed unseen while the DUT counts more
       retransmissions than the wire showed          -> inconclusive (capture)
     - a retransmission window elapsed unseen and the DUT's counter could
@@ -82,6 +94,9 @@
     <transition event="evaluate"
                 cond="cpp:captured.segment_ts_us[0] == 0"
                 target="inconclusive_data_segment_unobserved"/>
+    <transition event="evaluate"
+                cond="cpp:captured.retransmission_count_behind_wire()"
+                target="inconclusive_retransmission_count_behind_wire"/>
     <transition event="evaluate"
                 cond="cpp:captured.retransmissions_seen &lt; 3 and captured.retransmission_missed_by_capture()"
                 target="inconclusive_retransmission_not_captured"/>
@@ -139,6 +154,12 @@
   <final id="inconclusive_retransmission_not_captured">
     <donedata>
       <content>{"verdict":"inconclusive","reason":"dut_counted_a_retransmission_the_capture_did_not_show","role":"property_unobserved"}</content>
+    </donedata>
+  </final>
+
+  <final id="inconclusive_retransmission_count_behind_wire">
+    <donedata>
+      <content>{"verdict":"inconclusive","reason":"dut_did_not_count_a_retransmission_the_wire_showed","role":"property_unobserved"}</content>
     </donedata>
   </final>
 

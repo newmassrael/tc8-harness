@@ -31,6 +31,8 @@
   Verdict order (first matching transition wins, W3C SCXML §3.13):
     - handshake not completed                       -> inconclusive
     - the first data segment was not seen           -> inconclusive
+    - the DUT's counter stayed below a retransmission the wire showed
+      for the DUT's whole RTO                      -> inconclusive (counter)
     - the retransmission's window elapsed unseen while the DUT counts one
                                                     -> inconclusive (capture)
     - the window elapsed and the DUT's counter could not be read
@@ -71,6 +73,9 @@
     <transition event="evaluate"
                 cond="cpp:captured.segment_ts_us[0] == 0"
                 target="inconclusive_data_segment_unobserved"/>
+    <transition event="evaluate"
+                cond="cpp:captured.retransmission_count_behind_wire()"
+                target="inconclusive_retransmission_count_behind_wire"/>
     <transition event="evaluate"
                 cond="cpp:captured.retransmissions_seen &lt; 1 and captured.retransmission_missed_by_capture()"
                 target="inconclusive_retransmission_not_captured"/>
@@ -116,6 +121,12 @@
   <final id="inconclusive_retransmission_not_captured">
     <donedata>
       <content>{"verdict":"inconclusive","reason":"dut_counted_a_retransmission_the_capture_did_not_show","role":"property_unobserved"}</content>
+    </donedata>
+  </final>
+
+  <final id="inconclusive_retransmission_count_behind_wire">
+    <donedata>
+      <content>{"verdict":"inconclusive","reason":"dut_did_not_count_a_retransmission_the_wire_showed","role":"property_unobserved"}</content>
     </donedata>
   </final>
 
