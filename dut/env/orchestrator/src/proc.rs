@@ -82,9 +82,18 @@ mod tests {
         let name = format!("tc8z{}", std::process::id());
         let link = dir.join(&name);
         let _ = fs::remove_file(&link);
-        symlink("/bin/sleep", &link).expect("symlink");
+        // The process runs under the link's name, which is its comm. The target is a
+        // shell, which does not choose what to run by that name: where coreutils is one
+        // multicall binary (nixpkgs, busybox, uutils) a link to `sleep` runs the program
+        // the link names, and there is none. The shell waits on a pipe this test holds
+        // open, so it starts no process of its own.
+        symlink("/bin/sh", &link).expect("symlink");
 
-        let mut child = Command::new(&link).arg("30").spawn().expect("spawn");
+        let mut child = Command::new(&link)
+            .args(["-c", "read -r _"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("spawn");
         let pat = OsStr::new(&name);
         assert!(running_match(pat), "a live process matching the name is running");
 
