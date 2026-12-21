@@ -204,12 +204,11 @@ pub fn plan(case_id: &str, tester_ip4: &str, tester_mac: &str) -> Vec<CondStep> 
     else if id == "TCP_RETRANSMISSION_TO_05" {
         steps.push(SysctlGlobal { side: Dut, key: "tcp_syn_linear_timeouts", on: "0", off: "4" });
     }
-    // TCP_RETRANSMISSION_TO_04/_03 — disable RACK + TLP so data-segment RTO
-    // follows the canonical doubling path, not the thin-stream rapid-retransmit.
-    else if id == "TCP_RETRANSMISSION_TO_04" || id == "TCP_RETRANSMISSION_TO_03" {
-        steps.push(SysctlGlobal { side: Dut, key: "tcp_early_retrans", on: "0", off: "3" });
-        steps.push(SysctlGlobal { side: Dut, key: "tcp_recovery", on: "0", off: "1" });
-    }
+    // TCP_RETRANSMISSION_TO_03/_04 get NO toggle: the reference DUT keeps its tail
+    // loss probe (tcp_early_retrans) and RACK (tcp_recovery) on, as a remote DUT does,
+    // where conditioning is skipped. The cases pair each RTO with the DUT's own
+    // retransmission count, so a probe the wire shows and the counter does not is
+    // graded the same here as there (tcp_retransmission_series.h).
     // TCP_RETRANSMISSION_TO_08/_09 — set the RTO ceiling to the 2*MSL (60 s) the
     // cases grade. Linux's default is TCP_RTO_MAX, 120 s; kernel 6.15+ exposes it.
     else if id == "TCP_RETRANSMISSION_TO_08" || id == "TCP_RETRANSMISSION_TO_09" {
@@ -434,11 +433,10 @@ mod tests {
             plan("TCP_RETRANSMISSION_TO_05", TIP, TMAC)[1],
             CondStep::SysctlGlobal { side: Side::Dut, key: "tcp_syn_linear_timeouts", on: "0", off: "4" }
         );
+        // The data-segment cases run against the DUT's default loss recovery, the one a
+        // remote DUT runs with: no step past the common prefix.
         for id in ["TCP_RETRANSMISSION_TO_04", "TCP_RETRANSMISSION_TO_03"] {
-            let p = plan(id, TIP, TMAC);
-            assert_eq!(p.len(), 3, "{id}");
-            assert_eq!(p[1], CondStep::SysctlGlobal { side: Side::Dut, key: "tcp_early_retrans", on: "0", off: "3" }, "{id}");
-            assert_eq!(p[2], CondStep::SysctlGlobal { side: Side::Dut, key: "tcp_recovery", on: "0", off: "1" }, "{id}");
+            assert_eq!(plan(id, TIP, TMAC).len(), 1, "{id}");
         }
         for id in ["TCP_RETRANSMISSION_TO_08", "TCP_RETRANSMISSION_TO_09"] {
             let p = plan(id, TIP, TMAC);
@@ -450,7 +448,7 @@ mod tests {
     #[test]
     fn case_id_match_is_case_insensitive() {
         assert_eq!(plan("arp_38", TIP, TMAC).len(), 3);
-        assert_eq!(plan("tcp_retransmission_to_04", TIP, TMAC).len(), 3);
+        assert_eq!(plan("tcp_retransmission_to_08", TIP, TMAC).len(), 2);
         assert_eq!(plan("icmpv4_type_04", TIP, TMAC).len(), 2);
     }
 
@@ -477,7 +475,7 @@ mod tests {
         assert_eq!(log_dut_skips(0, "IPv4_AUTOCONF_CONFLICT_01", TopologyKind::External, TIP, TMAC, f), 2);
         // Non-ARP DUT family (ipfrag/tcp) → family line only (no flush gate match).
         assert_eq!(log_dut_skips(0, "ICMPv4_TYPE_04", TopologyKind::SshRemote, TIP, TMAC, f), 1);
-        assert_eq!(log_dut_skips(0, "TCP_RETRANSMISSION_TO_04", TopologyKind::SshRemote, TIP, TMAC, f), 1);
+        assert_eq!(log_dut_skips(0, "TCP_RETRANSMISSION_TO_05", TopologyKind::SshRemote, TIP, TMAC, f), 1);
     }
 
     #[test]
