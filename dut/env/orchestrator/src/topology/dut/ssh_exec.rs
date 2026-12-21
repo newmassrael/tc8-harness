@@ -437,21 +437,11 @@ impl DutLifecycle for SshExecDut<'_> {
         cfg_path: &Path,
         extra_env: &[String],
     ) -> Result<Option<Child>> {
-        // Map the local cfg's basename onto a sibling of the remote vsomeip cfg
-        // (per-case flavor support). mkdir + wipe the per-worker remote vsomeip
-        // scratch — vsomeip cannot create its base path and fails with a misleading
-        // routing-manager error when it is missing.
-        let rv = self.site.remote_vsomeip_cfg.as_str();
-        let remote_dir = Path::new(rv)
-            .parent()
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let base = cfg_path.file_name().and_then(|n| n.to_str()).unwrap_or("vsomeip.json");
-        let remote_cfg = if remote_dir.is_empty() {
-            base.to_string()
-        } else {
-            format!("{remote_dir}/{base}")
-        };
+        // mkdir + wipe the per-worker remote vsomeip scratch — vsomeip cannot create
+        // its base path and fails with a misleading routing-manager error when it is
+        // missing.
+        let remote_cfg =
+            remote_vsomeip_cfg_for(&self.cfg.vsomeip_cfg, &self.site.remote_vsomeip_cfg, cfg_path);
         let rbin = self.site.remote_dut_bin.as_str();
         let rcapi = self.site.remote_capi_cfg.as_str();
         let wrap = self.site.remote_wrap.as_deref().unwrap_or("");
@@ -463,8 +453,13 @@ impl DutLifecycle for SshExecDut<'_> {
         } else {
             format!("{} ", extra_env.join(" "))
         };
+        // The config must exist before the DUT starts: vsomeip given a missing file runs
+        // on its defaults (unicast 127.0.0.1), sends no SD on the wire, and the run is
+        // then diagnosed as a missing multicast route. Saying it in the DUT log is the
+        // diagnosis.
         let remote_cmd = format!(
-            "mkdir -p {scratch} && rm -f {scratch}/{VSOMEIP_RT_SOCK_PREFIX}* {scratch}/{VSOMEIP_RT_LOCK} && \
+            "{{ test -f '{remote_cfg}' || {{ echo \"tc8-dut not started: vsomeip config missing: {remote_cfg}\" >&2; exit 2; }}; }} && \
+             mkdir -p {scratch} && rm -f {scratch}/{VSOMEIP_RT_SOCK_PREFIX}* {scratch}/{VSOMEIP_RT_LOCK} && \
              {wrap} env COMMONAPI_CONFIG='{rcapi}' VSOMEIP_CONFIGURATION='{remote_cfg}' \
              VSOMEIP_APPLICATION_NAME=tc8-dut VSOMEIP_BASE_PATH={scratch}/ {flavor_env}'{rbin}'"
         );
@@ -491,9 +486,50 @@ impl DutLifecycle for SshExecDut<'_> {
     }
 }
 
+/// The remote vsomeip config a DUT start uses. The site's `remote_vsomeip_cfg` IS the
+/// remote counterpart of the base config, whatever its file name, so the base maps to
+/// it exactly; a per-case flavor (a sibling of the local base, dut_variant) maps to the
+/// sibling of the remote base with the flavor's own file name. Deriving the base from
+/// the LOCAL file name started the DUT on a file that did not exist whenever the two
+/// base names differed.
+fn remote_vsomeip_cfg_for(local_base: &Path, remote_base: &str, cfg_path: &Path) -> String {
+    if cfg_path == local_base {
+        return remote_base.to_string();
+    }
+    let name = cfg_path.file_name().and_then(|n| n.to_str()).unwrap_or("vsomeip.json");
+    match Path::new(remote_base).parent().map(|p| p.to_string_lossy().into_owned()) {
+        Some(dir) if !dir.is_empty() => format!("{dir}/{name}"),
+        _ => name.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_base_config_is_the_remote_file_the_site_names() {
+        let local = Path::new("/repo/dut/dut_service/vsomeip.json");
+        // A remote base whose file name differs from the local one is used as named.
+        assert_eq!(
+            remote_vsomeip_cfg_for(local, "/tmp/emu-oem-vsomeip.json", local),
+            "/tmp/emu-oem-vsomeip.json"
+        );
+        // A flavor is the remote base's sibling, under the flavor's own name.
+        assert_eq!(
+            remote_vsomeip_cfg_for(
+                local,
+                "/tmp/emu-oem-vsomeip.json",
+                Path::new("/repo/dut/dut_service/vsomeip-tcp.json")
+            ),
+            "/tmp/vsomeip-tcp.json"
+        );
+        // A bare remote base has no directory to put a flavor in.
+        assert_eq!(
+            remote_vsomeip_cfg_for(local, "base.json", Path::new("/repo/dut/dut_service/flavor.json")),
+            "flavor.json"
+        );
+    }
 
     #[test]
     fn an_unwrapped_site_reaps_exactly_as_before() {
