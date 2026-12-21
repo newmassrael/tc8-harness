@@ -11,27 +11,26 @@ runs:
   using: composite
   steps:
     - name: Build lwIP DUT (pinned)
-      # build-lwip-dut/ is a fresh in-workspace tree wiped by the checkout clean
-      # each run, so its compile (the pinned lwIP stack + the DUT) is cold every
-      # time. ccache (when present) keys objects on preprocessed source + flags:
-      # the lwIP sources are pin-stable, so after the first populate they are pure
-      # cache hits. Its store lives outside the workspace, surviving the wipe;
-      # absent ccache the build is unchanged.
+      # In the build environment nix/image.lock names (scripts/tc8-env), as the
+      # harness is built. build-lwip-dut/ is a fresh in-workspace tree wiped by the
+      # checkout clean each run, so its compile (the pinned lwIP stack + the DUT) is
+      # cold every time. ccache keys objects on preprocessed source + flags: the lwIP
+      # sources are pin-stable, so after the first populate they are pure cache hits.
+      # Its store, and the lwIP clone under HOME, live in the cache directory
+      # scripts/tc8-env mounts, outside the workspace, so the wipe never touches them.
       shell: bash
       run: |
+        scripts/tc8-env script /dev/stdin <<'EOF'
         LWIP_PIN=$(cat dut/lwip_dut/LWIP_PIN)
         if [ ! -d "$HOME/lwip-cache/$LWIP_PIN" ]; then
           rm -rf "$HOME/lwip-cache"
           git clone https://github.com/lwip-tcpip/lwip.git "$HOME/lwip-cache/$LWIP_PIN"
           git -C "$HOME/lwip-cache/$LWIP_PIN" checkout --detach "$LWIP_PIN"
         fi
-        ccache_args=()
-        if command -v ccache >/dev/null 2>&1; then
-          ccache_args=(-DCMAKE_C_COMPILER_LAUNCHER=ccache
-                       -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
-        fi
         cmake -S dut/lwip_dut -B build-lwip-dut \
           -DLWIP_DIR="$HOME/lwip-cache/$LWIP_PIN" \
           -DCMAKE_BUILD_TYPE=Release \
-          "${ccache_args[@]}"
-        cmake --build build-lwip-dut -j4
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+        cmake --build build-lwip-dut -j"$(bash scripts/bx-build-jobs.sh)"
+        EOF

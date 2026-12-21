@@ -92,6 +92,47 @@ CMake가 SCE의 `--write-deps`를 통해 자동으로 처리합니다.
 
 ## 개발 환경 설정
 
+### 빌드 환경
+
+모든 레인은 `flake.nix` 가 선언한 하나의 환경에서 빌드합니다. 컴파일러, CMake, Python,
+libpcap 과 libtins, Rust 툴체인, `third_party/someip-stack.json` 의 SOME/IP 스택과 두
+CommonAPI 코드 생성기, 고정된 리비전의 `sce-codegen` 이 들어 있습니다. 그 이미지는 안에
+든 모든 것의 소스와 함께 GitHub Container Registry 에 배포되고, `nix/image.lock` 이
+digest 로 그 이미지를 가리킵니다. `scripts/tc8-env` 가 그 이미지 안에서 명령을 실행하므로
+머신에는 Docker 만 있으면 됩니다:
+
+```sh
+scripts/tc8-env run -- cmake -S . -B build-env -DCMAKE_BUILD_TYPE=Release
+scripts/tc8-env run -- cmake --build build-env -j8
+scripts/tc8-env run -- ctest --test-dir build-env --output-on-failure
+```
+
+저장소는 같은 경로로 마운트되고, 이미지 안에서 만든 빌드 트리는 이미지 안에서 씁니다. 그
+프로그램들이 라이브러리를 거기서 찾기 때문입니다. Nix 가 설치되어 있으면 `nix develop` 이
+같은 도구가 든 셸을 엽니다.
+
+이미지가 빌드되는 재료(`flake.nix` 와 `nix/`, 스택 선언, vsomeip 와 그 패치, SCE 고정
+리비전)가 바뀌면 이미지의 레시피가 새로 생깁니다. 변경이 `main` 에 들어가면 `env-image`
+워크플로가 그것을 배포하고, `scripts/tc8-env image pin` 이 그 digest 를 `nix/image.lock`
+에 씁니다. 그 커밋이 들어갈 때까지 build-test 의 잠금 검사는 실패합니다. 배포 전에 먼저
+시험하려면 이미지를 여기서 빌드해 그 안에서 실행합니다:
+
+```sh
+TC8_ENV_IMAGE="$(scripts/tc8-env load)" scripts/tc8-env run -- <명령>
+```
+
+와이어 레인도 이미지 안에서 privileged 컨테이너로 돕니다. 네임스페이스, veth 페어,
+tap 장치는 컨테이너 자신의 네트워크 네임스페이스 안에 만들어집니다:
+
+```sh
+scripts/tc8-env --privileged run -- dut/env/orchestrator/run-isolated.sh \
+    dut/env/orchestrator/target/debug/tc8-orchestrator --workers 4 ICMPv4_TYPE_08
+```
+
+호스트에서 하는 빌드는 아래 도구를 씁니다. 테스터만 빌드하는 bx 명령(`build`,
+`verify`, `harness-remote`)은 호스트에서 빌드합니다. 그 테스터는 호스트의 인터페이스에서
+돌고, 이미지 안에서 빌드한 바이너리는 라이브러리를 이미지 안에서만 찾기 때문입니다.
+
 ### 사전 요구사항
 
 - C++17 툴체인 (g++ 9+ 또는 clang 12+)
@@ -975,43 +1016,44 @@ VLAN-투명합니다:
 ## CI
 
 `.github/workflows/` 아래 두 워크플로가 테스트 매트릭스의 직교 슬라이스를
-담당하고, 세 번째가 워크플로 파일 자체를 지킵니다:
+담당하고, 세 번째가 빌드 환경을 배포하며, 네 번째가 워크플로 파일 자체를 지킵니다:
 
 | 워크플로                 | runner                  | 범위                                                                                                                       |
 | ------------------------ | ----------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `build-test.yml`         | `ubuntu-22.04` (hosted) | 서브모듈 init → `setup-vsomeip.sh` (patched) + CommonAPI → `cmake build` → `ctest` → `--list-cases --vs-spec` 드리프트 게이트  |
-| `smoke-test.yml`         | self-hosted `[netns]`   | `setup-vsomeip.sh` (idempotent 재팝/푸시) → 하네스 빌드 → 오케스트레이터 빌드(`cd dut/env/orchestrator && cargo build`) → `sudo -n .../tc8-orchestrator --workers 4` (정상 + `--negative`) |
+| `build-test.yml`         | `ubuntu-24.04` (hosted) | [빌드 환경](#빌드-환경) 안에서(`scripts/tc8-env`): mock DUT 를 포함한 `cmake build` → `ctest` → 게이트들 → `--list-cases --vs-spec` 드리프트 게이트. 옆의 작업이 `scripts/tc8-env image check` 로 `nix/image.lock` 이 트리와 맞는지 검사 |
+| `smoke-test.yml`         | self-hosted `[netns]`   | 빌드 환경 안에서: 하네스 빌드 → 오케스트레이터 빌드(`cd dut/env/orchestrator && cargo build`) → `ctest` → privileged 컨테이너의 와이어 레인(`scripts/tc8-env --privileged`: 정상 + `--negative`, 토폴로지, lwIP, testability 체크) |
+| `env-image.yml`          | `ubuntu-24.04` (hosted) | `main` 에서: 새 레시피의 빌드 환경 이미지와 그 소스를 배포 (`scripts/tc8-env image publish`) |
 | `workflow-hygiene.yml`   | `ubuntu-22.04` (hosted) | `tools/workflow_runner_audit.py` — self-hosted runner 트리거 게이트(아래); `.github/workflows/` 변경 시마다 실행 |
 
-두 워크플로 모두 `actions/checkout@v4`에 `submodules: recursive`를 전달해
-빌드 단계 전에 `third_party/vsomeip`가 채워지도록 합니다. hosted 빌드는
-`/opt/someip-stack`을 패치 시리즈 + 서브모듈 SHA로 키를 잡아 캐시합니다
-— `patches/vsomeip/*` 변경은 캐시를 무효화합니다.
+모든 작업이 단계를 빌드 환경 이미지 안에서 실행하므로 runner 에 아무것도 설치하지
+않습니다. SOME/IP 스택, 생성기, sce-codegen 은 이미지에 들어 있고, 그 재료가 바뀌면
+이미지의 레시피도 바뀝니다.
 
 ### Self-hosted runner (`[netns]` 라벨)
 
-스모크 스위트는 워커별 veth 페어 netns 격리를 사용하므로 root와
-`CAP_NET_ADMIN`/`CAP_NET_RAW`가 필요합니다. GitHub-hosted runner는 이를
-제공하지 못합니다. 호스트별 1회 self-hosted runner를 프로비저닝:
+와이어 레인(smoke-test, lwip-sweep, pcap-refresh)은 네트워크 네임스페이스, veth 페어,
+tap 장치를 만들고 그 위에서 캡처하므로 root 와 `CAP_NET_ADMIN`/`CAP_NET_RAW` 가
+필요합니다. GitHub-hosted runner 는 이를 제공하지 못합니다. 이 레인들은
+[빌드 환경](#빌드-환경) 이미지 안에서 privileged 컨테이너로 돌므로
+(`scripts/tc8-env --privileged`) 호스트에는 Docker 만 있으면 됩니다. 호스트별로 한 번
+self-hosted runner 를 준비합니다:
 
 ```bash
-# 1. /opt/actions-runner에 actions runner 설치 (GitHub 공식 문서 기준)
-# 2. 등록 시 [self-hosted, netns] 라벨 적용
-# 3. 빌드 의존성 설치 (cmake, build-essential, quilt, libpcap-dev,
-#    libtins-dev, libboost-{system,thread,filesystem,log}-dev, 그리고
-#    오케스트레이터용 Rust 툴체인 — cargo)
-# 4. runner가 오케스트레이터, setup-vsomeip.sh, testability-*-sp-check.sh
-#    관측 체크를 비대화식으로 돌릴 수 있도록 sudoers fragment 추가
-#    (setup-vsomeip의 `sudo cmake --install`는 root→root이므로 별도 항목 불필요):
-sudo tee /etc/sudoers.d/tc8-runner <<'EOF'
-%docker ALL=(root) NOPASSWD: /opt/actions-runner/_work/tc8-harness/tc8-harness/dut/env/orchestrator/target/debug/tc8-orchestrator
-%docker ALL=(root) NOPASSWD: /opt/actions-runner/_work/tc8-harness/tc8-harness/dut/env/testability-eth-sp-check.sh
-%docker ALL=(root) NOPASSWD: /opt/actions-runner/_work/tc8-harness/tc8-harness/dut/env/testability-ip-static-check.sh
-%docker ALL=(root) NOPASSWD: /opt/actions-runner/_work/tc8-harness/tc8-harness/dut/env/testability-ipv6-static-check.sh
-%docker ALL=(root) NOPASSWD: /opt/actions-runner/_work/tc8-harness/tc8-harness/scripts/setup-vsomeip.sh
-EOF
-# 5. `sudo systemctl enable --now actions.runner.<owner>-<repo>.<runner-name>.service`
+# 1. actions runner 설치 (GitHub 공식 문서 기준), [self-hosted, netns] 라벨로 등록
+# 2. Docker Engine 을 설치하고 runner 계정이 그 데몬을 쓰게 함:
+sudo usermod -aG docker <runner-account>
+# 3. `sudo systemctl enable --now actions.runner.<owner>-<repo>.<runner-name>.service`
+#    (2단계 뒤에는 서비스가 새 그룹을 보도록 재시작)
 ```
+
+데몬은 rootful 이어야 합니다. 레인은 들어가는 네트워크 네임스페이스마다 sysfs 를
+마운트하는데(`run-isolated.sh`, `ip netns exec`), rootless 데몬의 컨테이너에서는
+커널이 그 마운트를 거부합니다. 컨테이너의 `/sys` 가 호스트의 것이고, 새 마운트가
+드러낼 하위 마운트가 그 위에 묶여 있기 때문입니다("Mount too revealing"). `docker`
+그룹은 호스트의 root 와 같고, 레인은 어차피 그 권한이 필요합니다. 2026-12-21 까지
+레인이 거쳐 가던 sudoers 항목을 이것이 대신합니다. privileged 컨테이너가 트리에 쓰는
+파일은 root 소유이므로, 각 워크플로는 로그 디렉터리를 runner 계정으로 먼저 만들어
+`git clean` 이 레인이 남긴 것을 지울 수 있게 합니다.
 
 #### Runner 트리거 게이트
 

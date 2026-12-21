@@ -24,53 +24,49 @@ permissions:
 jobs:
   refresh:
     name: capture + decode + push
-    # Same self-hosted netns runner as smoke-test.yml — needs sudo
-    # NOPASSWD for the orchestrator binary.
+    # Same self-hosted netns runner as smoke-test.yml, and like it every step
+    # runs in the build environment nix/image.lock names (scripts/tc8-env): the
+    # capture in its privileged form, the git push and the site trigger on the
+    # runner, whose credentials they use.
     runs-on: [self-hosted, netns]
-    # Cold path: SOME/IP stack build + harness build + 543-case smoke run +
-    # decode + push ≈ 30 min. Set the cap high enough to absorb the
-    # cold path and rely on test logic to bound runtime.
+    # Cold path: harness build + 543-case smoke run + decode + push ≈ 30 min.
+    # Set the cap high enough to absorb the cold path and rely on test logic
+    # to bound runtime.
     timeout-minutes: 120
-    env:
-      CMAKE_BUILD_PARALLEL_LEVEL: '4'
+    defaults:
+      run:
+        shell: ${{ github.workspace }}/scripts/tc8-env script {0}
     steps:
       - uses: actions/checkout@v5
-        with:
-          submodules: recursive
-
-      - name: SOME/IP stack (third_party/someip-stack.json)
-        # The declared stack, as build-harness builds it (see there).
-        run: |
-          prefix="$(scripts/setup-someip-stack.sh)"
-          echo "CMAKE_PREFIX_PATH=$prefix" >> "$GITHUB_ENV"
-
-      - name: Configure
-        run: |
-          cmake -S . -B build \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DTC8_SCE_FIND_PACKAGE=OFF
 
       - name: Build harness + tc8-dut
-        run: cmake --build build -j4
+        # The recipe smoke-test.yml builds with (.github/actions/build-harness).
+        uses: ./.github/actions/build-harness
 
       - name: Build orchestrator (drives the capture)
         working-directory: dut/env/orchestrator
         run: cargo build
+
+      - name: Create the capture directory
+        # In the workspace, which the build environment mounts (a container's own
+        # /tmp ends with it), and as the runner account, before the privileged
+        # capture writes root-owned files into it, so git clean can remove them.
+        run: mkdir -p pcap-logs
 
       - name: Capture pcaps for the active spec
         # `|| true` lets known-deviating cases (Linux DUT vs strict-RFC,
         # see smoke-test.yml comment) fail without aborting the refresh
         # — the pcap files are still produced and useful for the page
         # timeline regardless of pass/fail outcome.
+        shell: ${{ github.workspace }}/scripts/tc8-env --privileged script {0}
         run: |
-          mkdir -p /tmp/pcap-logs
-          sudo -n dut/env/orchestrator/target/debug/tc8-orchestrator \
+          dut/env/orchestrator/target/debug/tc8-orchestrator \
             --workers 4 \
-            --log-dir /tmp/pcap-logs \
-            --junit-xml /tmp/pcap-logs/junit.xml \
+            --log-dir pcap-logs \
+            --junit-xml pcap-logs/junit.xml \
             $(./build/tc8-harness test --list-cases --exclude-deferred \
               | awk '/^  [A-Z]/{print $1}') || true
-          echo "captured $(ls /tmp/pcap-logs/*.pcap 2>/dev/null | wc -l) pcap file(s)"
+          echo "captured $(ls pcap-logs/*.pcap 2>/dev/null | wc -l) pcap file(s)"
 
       - name: Pull pcap-data branch
         uses: actions/checkout@v5
@@ -102,10 +98,10 @@ jobs:
           # skips _NEG rows so a passing negative case won't overwrite the
           # positive outcome (pcap files are keyed by positive case_id).
           declare -A OUTCOMES
-          if [[ -s /tmp/pcap-logs/junit.xml ]]; then
+          if [[ -s pcap-logs/junit.xml ]]; then
             while IFS=$'\t' read -r cid outcome; do
               [[ -n "$cid" ]] && OUTCOMES["$cid"]="$outcome"
-            done < <(python3 site/scripts/junit_outcomes.py /tmp/pcap-logs/junit.xml)
+            done < <(python3 site/scripts/junit_outcomes.py pcap-logs/junit.xml)
             echo "junit outcomes parsed: ${#OUTCOMES[@]} case(s)"
           else
             echo "::warning::no junit.xml — every pcap will default to pass"
@@ -114,7 +110,7 @@ jobs:
           decoded=0
           failed=0
           captured_at="$(date -u +%FT%TZ)"
-          for pcap in /tmp/pcap-logs/*.pcap; do
+          for pcap in pcap-logs/*.pcap; do
             name=$(basename "$pcap" .pcap)
             cid=${name^^}
             outcome="${OUTCOMES[$cid]:-pass}"
@@ -172,6 +168,7 @@ jobs:
 
       - name: Commit + push to pcap-data
         working-directory: .pcap-data
+        shell: bash
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -191,4 +188,5 @@ jobs:
         if: success()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
         run: gh workflow run site.yml --ref main

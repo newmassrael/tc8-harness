@@ -5022,8 +5022,11 @@ create them.
 publishes its image to the GitHub Container Registry, with the source of everything in it,
 under the image's recipe (the hash of what it is built from); `nix/image.lock` names the
 published image by digest, and `scripts/tc8-env` runs a command in it on any host with
-Docker. Left: the lanes and bx's commands still build with the host's tools, and the
-self-hosted netns lanes need Docker for the runner account to run the image privileged.
+Docker. build-test, smoke-test, lwip-sweep, pcap-refresh and `bx --command dut` /
+`hosted-ci` run their steps in it; the wire lanes run as a privileged container on a rootful
+daemon, since a rootless container may not mount the sysfs each network namespace needs.
+Left: the setup scripts the lanes no longer call, to be retired. The bx commands that build the tester alone stay on the host, whose
+interfaces the tester they make runs on.
 
 **Done when:** every CI lane and `bx --command dut` build in an environment named by one digest
 that this repository declares, and no workflow installs a build tool from the host's package

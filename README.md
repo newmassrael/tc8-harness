@@ -94,6 +94,48 @@ no script-engine clock dependency.
 
 ## Development Setup
 
+### The build environment
+
+Every lane builds in one environment, declared by `flake.nix`: the compilers, CMake,
+Python, libpcap and libtins, the Rust toolchain, the SOME/IP stack of
+`third_party/someip-stack.json` with both CommonAPI code generators, and `sce-codegen` at
+the pinned revision. Its image is published to the GitHub Container Registry, with the
+source of everything in it, and `nix/image.lock` names it by digest. `scripts/tc8-env`
+runs a command in that image, so a machine needs only Docker:
+
+```sh
+scripts/tc8-env run -- cmake -S . -B build-env -DCMAKE_BUILD_TYPE=Release
+scripts/tc8-env run -- cmake --build build-env -j8
+scripts/tc8-env run -- ctest --test-dir build-env --output-on-failure
+```
+
+The repository is mounted at its own path, and a build tree made in the image is used
+from the image: its programs find their libraries there. With Nix installed, `nix
+develop` opens a shell with the same tools.
+
+A change to anything the image is built from (`flake.nix` and `nix/`, the stack's
+declaration, vsomeip and its patches, the SCE pin) gives the image a new recipe. The
+`env-image` workflow publishes it once the change is on `main`; `scripts/tc8-env image
+pin` then writes its digest into `nix/image.lock`, and build-test's lock check fails until
+that is committed. To try such a change first, build the image here and run in it:
+
+```sh
+TC8_ENV_IMAGE="$(scripts/tc8-env load)" scripts/tc8-env run -- <command>
+```
+
+The wire lanes run in the image too, as a privileged container, which builds its
+namespaces, veth pairs and tap devices inside the container's own network namespace:
+
+```sh
+scripts/tc8-env --privileged run -- dut/env/orchestrator/run-isolated.sh \
+    dut/env/orchestrator/target/debug/tc8-orchestrator --workers 4 ICMPv4_TYPE_08
+```
+
+A build on the host uses the tools below. The bx commands that build the tester alone
+(`build`, `verify`, `harness-remote`) build on the host, because the tester they make
+runs on the host's own interfaces, and a binary built in the image finds its libraries
+only there.
+
 ### Prerequisites
 
 - C++17 toolchain (g++ 9+ or clang 12+)
@@ -1334,21 +1376,19 @@ tag reaches libpcap in-band rather than being stripped into packet metadata.
 ## CI
 
 Two workflows under `.github/workflows/` cover orthogonal slices of the test
-matrix, and a third guards the workflow files themselves:
+matrix, a third publishes the build environment, and a fourth guards the workflow
+files themselves:
 
 | workflow                 | runner                  | scope                                                                                                  |
 | ------------------------ | ----------------------- | ------------------------------------------------------------------------------------------------------ |
-| `build-test.yml`         | `ubuntu-22.04` (hosted) | submodule init → `setup-someip-stack.sh` (cached by its key) → `cmake build` with the mock DUT → `ctest` → `--list-cases --vs-spec` drift gate |
-| `smoke-test.yml`         | self-hosted `[netns]`   | `setup-someip-stack.sh` (reused by its key) → harness build → orchestrator build (`cd dut/env/orchestrator && cargo build`) → `sudo -n .../tc8-orchestrator --workers 4` (positive + `--negative`) |
+| `build-test.yml`         | `ubuntu-24.04` (hosted) | in [the build environment](#the-build-environment) (`scripts/tc8-env`): `cmake build` with the mock DUT → `ctest` → the gates → `--list-cases --vs-spec` drift gate; beside it, `scripts/tc8-env image check` holds `nix/image.lock` to the tree |
+| `smoke-test.yml`         | self-hosted `[netns]`   | in the build environment: harness build → orchestrator build (`cd dut/env/orchestrator && cargo build`) → `ctest` → the wire lanes in a privileged container (`scripts/tc8-env --privileged`: positive + `--negative`, topologies, lwIP, testability checks) |
+| `env-image.yml`          | `ubuntu-24.04` (hosted) | on `main`: publish the build environment's image and its source under a new recipe (`scripts/tc8-env image publish`) |
 | `workflow-hygiene.yml`   | `ubuntu-22.04` (hosted) | `tools/workflow_runner_audit.py` — self-hosted runner trigger gate (below); runs on any change under `.github/workflows/` |
 
-Both workflows pass `submodules: recursive` to `actions/checkout@v4` so
-`third_party/vsomeip` is populated before any build step. Both build the
-SOME/IP stack with `scripts/setup-someip-stack.sh` ([The SOME/IP
-stack](#the-someip-stack)): the hosted job caches the prefix under the
-script's key, the self-hosted runner keeps it in its account's `~/.cache`,
-and in both any change to the declaration, the recipe, the vsomeip commit or
-the patch series names a new prefix. No CI job reads or writes the host's
+Every job runs its steps in the build environment's image, so none installs
+anything on its runner: the SOME/IP stack, the generators and sce-codegen come
+with the image, whose recipe changes with any of their inputs. No CI job reads or writes the host's
 `/usr/local`: the self-hosted runner's may carry an operator-managed
 SOME/IP stack, and a CI reinstall there would overwrite it (and a mid-suite
 restore of it would swap the runtime under the DUT — both observed as mass
@@ -1358,29 +1398,31 @@ binds the libraries it was built against.
 
 ### Self-hosted runner (`[netns]` label)
 
-The smoke suite drives veth-pair netns isolation per worker, which needs
-root and `CAP_NET_ADMIN`/`CAP_NET_RAW`. GitHub-hosted runners cannot
-provide that. Provision a self-hosted runner once per host:
+The wire lanes (smoke-test, lwip-sweep, pcap-refresh) build network namespaces,
+veth pairs and tap devices and capture on them, which needs root and
+`CAP_NET_ADMIN`/`CAP_NET_RAW`; GitHub-hosted runners cannot provide that. They
+run in [the build environment](#the-build-environment)'s image as a privileged
+container (`scripts/tc8-env --privileged`), so the host gives Docker and nothing
+else. Provision a self-hosted runner once per host:
 
 ```bash
-# 1. install the actions runner under /opt/actions-runner (per-GitHub docs)
-# 2. apply the [self-hosted, netns] labels at registration time
-# 3. install build deps (cmake, build-essential, quilt, libpcap-dev,
-#    libtins-dev, git, curl, unzip, a Java runtime for the CommonAPI
-#    generators, and a Rust toolchain — cargo — for the orchestrator).
-#    Nothing of the SOME/IP stack: each job builds the declared one into
-#    the runner account's ~/.cache (scripts/setup-someip-stack.sh checks
-#    the tools above by name first).
-# 4. add a sudoers fragment so the runner can run the orchestrator and
-#    the testability-*-sp-check.sh observable checks non-interactively:
-sudo tee /etc/sudoers.d/tc8-runner <<'EOF'
-%docker ALL=(root) NOPASSWD: /opt/actions-runner/_work/tc8-harness/tc8-harness/dut/env/orchestrator/target/debug/tc8-orchestrator
-%docker ALL=(root) NOPASSWD: /opt/actions-runner/_work/tc8-harness/tc8-harness/dut/env/testability-eth-sp-check.sh
-%docker ALL=(root) NOPASSWD: /opt/actions-runner/_work/tc8-harness/tc8-harness/dut/env/testability-ip-static-check.sh
-%docker ALL=(root) NOPASSWD: /opt/actions-runner/_work/tc8-harness/tc8-harness/dut/env/testability-ipv6-static-check.sh
-EOF
-# 5. `sudo systemctl enable --now actions.runner.<owner>-<repo>.<runner-name>.service`
+# 1. install the actions runner (per-GitHub docs) and register it with the
+#    [self-hosted, netns] labels
+# 2. install Docker Engine and let the runner account use its daemon:
+sudo usermod -aG docker <runner-account>
+# 3. `sudo systemctl enable --now actions.runner.<owner>-<repo>.<runner-name>.service`
+#    (restart it after step 2 so the service sees the new group)
 ```
+
+The daemon has to be rootful. The lanes mount a sysfs for each network namespace
+they enter (`run-isolated.sh`, `ip netns exec`), and in a rootless daemon's
+container the kernel refuses that mount: the container's `/sys` is the host's,
+bound with submounts the new mount would uncover ("Mount too revealing").
+Membership of `docker` is root on the host, which the lanes need anyway; it
+replaces the sudoers fragment they ran through until 2026-12-21. What a privileged
+container writes in the tree is root's, so each workflow creates its log
+directories as the runner account first, and `git clean` can remove what the
+lanes leave there.
 
 #### Runner trigger gate
 

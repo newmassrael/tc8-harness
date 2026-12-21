@@ -1,92 +1,33 @@
 name: Build harness
 description: >
-  SOME/IP stack (third_party/someip-stack.json) + cmake configure +
-  harness/tc8-dut build. Shared by smoke-test.yml and lwip-sweep.yml so the build
-  recipe cannot drift between the push gate and the weekly sweep.
+  cmake configure + harness/tc8-dut build in the build environment nix/image.lock
+  names (scripts/tc8-env). Shared by smoke-test.yml and lwip-sweep.yml so the build
+  recipe cannot drift between the push gate and the dispatched sweep.
 runs:
   using: composite
   steps:
-    - name: SOME/IP stack (third_party/someip-stack.json)
-      # The whole stack the DUT builds against -- Boost, the patched vsomeip,
-      # both CommonAPI runtimes and both code generators -- built from its
-      # declaration by scripts/setup-someip-stack.sh, the recipe every other
-      # path uses too. It lands in a prefix under the runner account's
-      # ~/.cache named after the stack's inputs (the declaration, the recipe,
-      # the vsomeip commit and patch series, the compilers), so a run with
-      # the same inputs reuses the prefix and any changed input builds a new
-      # one. No root, and nothing from the host's /usr/local: the host gives
-      # only the tools the script checks for by name.
+    - name: Configure and build in the build environment
+      # The SOME/IP stack, both CommonAPI generators and sce-codegen at the pinned
+      # revision are in the image, so this builds nothing of them and reads nothing
+      # of the runner but Docker. Until 2026-12-21 this action built the stack into
+      # the runner account's ~/.cache and kept a per-revision sce-codegen store
+      # beside it, and the configure read whatever compilers the host had.
       #
-      # Until 2026-12-21 this step installed vsomeip alone and the configure
-      # took CommonAPI, Boost and the generators from the host's /usr/local,
-      # a prerequisite nothing declared. When the runner moved to a host that
-      # had never been given them, every run failed at configure from
-      # 2026-12-09 on.
+      # The compiler launcher (scripts/compiler-launcher.sh) runs every compile
+      # through ccache, whose store is in the cache directory scripts/tc8-env mounts:
+      # the checkout wipes build/ before each run, and without it the 500+ case-stub
+      # objects recompile cold every time. The job count comes from the runner's
+      # available memory over bx.toml's peak_gb_per_task (scripts/bx-build-jobs.sh).
       #
-      # Runtime resolution needs no ldconfig/LD_LIBRARY_PATH: the harness
-      # binaries carry a build RPATH to the prefix and the stack's libraries
-      # carry $ORIGIN (see the two setup scripts). CMAKE_PREFIX_PATH goes to
-      # every later step of the job, including the fresh configures of
-      # scripts/check-suite-producer.sh.
-      shell: bash
-      # An assignment, not a substitution inside echo: only the assignment
-      # carries the script's exit status to bash -e.
-      run: |
-        prefix="$(scripts/setup-someip-stack.sh)"
-        echo "CMAKE_PREFIX_PATH=$prefix" >> "$GITHUB_ENV"
-
-    - name: Resolve sce-codegen at the pinned revision
-      # The configure-time pin check refuses a generator built from any revision
-      # other than third_party/sce/VERSION. This runner is a persistent host, so
-      # whatever sits on PATH is whatever was last installed by hand: the SCE
-      # 19175ffbb4 re-vendor reached it while ~/.local/bin/sce-codegen was still
-      # 6499fa67, and the smoke lane died at configure. ~/.local/bin is also
-      # shared with other checkouts on this host that pin their own revision, so
-      # it is not this job's to overwrite.
-      #
-      # Instead the generator lives in a per-revision store, the layout bx's tool
-      # store uses (~/.local/share/sce-codegen-rev/<rev>/bin/sce-codegen), built
-      # once per pin by the same scripts/install-sce-codegen.sh every other
-      # provisioning path calls, and handed to configure explicitly. The build
-      # goes to a temporary prefix renamed into place, so an interrupted build
-      # never leaves a partial binary under the revision's name.
+      # A composite step names a built-in shell; scripts/tc8-env reads the script on
+      # standard input, so the recipe stays one readable block.
       shell: bash
       run: |
-        rev="$(tr -d '[:space:]' < third_party/sce/VERSION)"
-        store="$HOME/.local/share/sce-codegen-rev/${rev}"
-        if [[ ! -x "${store}/bin/sce-codegen" ]]; then
-          mkdir -p "$(dirname "${store}")"
-          staging="$(mktemp -d "${store}.partial.XXXXXX")"
-          trap 'rm -rf "${staging}"' EXIT
-          scripts/install-sce-codegen.sh "${staging}"
-          mv -T "${staging}" "${store}"
-        fi
-        echo "SCE_CODEGEN=${store}/bin/sce-codegen" >> "$GITHUB_ENV"
-
-    - name: Configure
-      # CMAKE_PREFIX_PATH (from the stack step) puts the declared stack ahead
-      # of anything the host holds, and cmake/tc8_someip_stack.cmake refuses
-      # any component that is not the declared version.
-      #
-      # ccache (when present) launches every compile. The checkout wipes build/
-      # before each run (clean: true, the hermetic default we keep), so without a
-      # content-addressed cache the 500+ case-stub objects recompile cold every
-      # time — ~16 min idle, minutes-to-hours under host contention. Its
-      # ~/.cache/ccache store lives outside the workspace, so the wipe never
-      # touches it. scripts/compiler-launcher.sh is the launcher: it carries the
-      # ccache settings (depend mode, base directory, no hash dir) and says why each
-      # is needed, so they ride into the build tree rather than this job's
-      # environment or the runner's own ccache.conf. Absent ccache it runs the
-      # compiler unchanged.
-      shell: bash
-      run: |
-        mapfile -t launcher_args < <(scripts/compiler-launcher-args.sh)
+        scripts/tc8-env script /dev/stdin <<'EOF'
+        mapfile -t launcher_args < <(bash scripts/compiler-launcher-args.sh)
         cmake -S . -B build \
           -DCMAKE_BUILD_TYPE=Release \
           -DTC8_SCE_FIND_PACKAGE=OFF \
-          -DSCE_CODEGEN="${SCE_CODEGEN}" \
           "${launcher_args[@]}"
-
-    - name: Build harness + tc8-dut
-      shell: bash
-      run: cmake --build build -j4
+        cmake --build build -j"$(bash scripts/bx-build-jobs.sh)"
+        EOF

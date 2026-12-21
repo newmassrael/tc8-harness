@@ -79,7 +79,7 @@ peak_gb_per_task = 5
 [commands]
 # MOCK DUT OFF: `build` is the tester and its unit tests, the configuration most
 # changes need and the quickest to build. The vsomeip/CommonAPI ETS mock DUT under
-# dut/ets is `dut` below, which builds the SOME/IP stack it needs on the machine.
+# dut/ets is `dut` below, which builds in the build environment's image.
 #
 # Release, as every lane that verifies the tree builds it (build-test, the shared
 # build-harness action the smoke lane uses). With no build type CMake compiles
@@ -124,30 +124,21 @@ verify = { run = "ctest --test-dir build --output-on-failure --no-tests=error", 
 # objects it was not linked from, so that tree would no longer hold one build. A
 # change that touches the DUT binaries needs `dut` below.
 
-# The hosted `build-test` job's configuration, for a check before a push: GCC 11
-# (the hosted runner's compiler, while these machines default to GCC 13), Release,
-# the embedded SCE snapshot, and the mock DUT against a SOME/IP stack built by GCC 11
-# as well (its own prefix: the compiler is part of the stack's key, see
-# scripts/setup-someip-stack.sh). A tree that builds on GCC 13 can still
-# fail there, and one commit stayed red on the hosted job for two days before
-# anyone read it. g++-11 is not in `needs`, which would keep every machine without it from
-# every build of this repository; it is this command's requirement alone, `[tools.gcc-11]`
-# below, so placement refuses a machine without it by name before anything is sent.
-# Until 2026-11-03 the command itself began with `command -v g++-11 &&`, which a comment
-# here called "refused by name": it printed nothing and exited 1 in 5 s on such a machine.
-# The check that stays in the command is for a run placement does not vet (`--local`),
-# and it says what is missing.
-hosted-ci = { run = "{ command -v g++-11 >/dev/null || { echo 'hosted-ci: no g++-11 on this machine (the hosted runner compiler); bx.toml declares it as a tool' >&2; exit 2; }; } && export CC=gcc-11 CXX=g++-11 && p=\"$(CMAKE_BUILD_PARALLEL_LEVEL=\"$(bash scripts/bx-build-jobs.sh)\" scripts/setup-someip-stack.sh)\" && mapfile -t launcher_args < <(bash scripts/compiler-launcher-args.sh) && cmake -S . -B build-gcc11 -DCMAKE_BUILD_TYPE=Release -DTC8_SCE_FIND_PACKAGE=OFF -DCMAKE_PREFIX_PATH=\"$p\" \"${launcher_args[@]}\" && cmake --build build-gcc11 -j\"$(bash scripts/bx-build-jobs.sh)\" && ctest --test-dir build-gcc11 --output-on-failure --no-tests=error", rerunnable = true, needs = ["java", "quilt", "unzip", "curl", "flock"] }
+# The hosted `build-test` job's configuration, for a check before a push: Release, the
+# embedded SCE snapshot and the mock DUT, built and tested in the build environment
+# nix/image.lock names (scripts/tc8-env), which is where the hosted job builds it too.
+# Until 2026-12-21 this command installed GCC 11 on the machine to stand in for the hosted
+# runner's compiler, and still built against whatever else the machine had.
+hosted-ci = { run = "scripts/tc8-env run -- bash -c 'bash scripts/discard-foreign-build-tree.sh build-ci && mapfile -t launcher_args < <(bash scripts/compiler-launcher-args.sh) && cmake -S . -B build-ci -DCMAKE_BUILD_TYPE=Release -DTC8_SCE_FIND_PACKAGE=OFF \"${launcher_args[@]}\" && cmake --build build-ci -j\"$(bash scripts/bx-build-jobs.sh)\" && ctest --test-dir build-ci --output-on-failure --no-tests=error'", rerunnable = true, needs = ["docker"] }
 
 harness-remote = { run = "mapfile -t launcher_args < <(bash scripts/compiler-launcher-args.sh) && cmake -S . -B build-remote -DCMAKE_BUILD_TYPE=Release -DTC8_BUILD_MOCK_DUT=OFF -DTC8_BUILD_UNIT_TESTS=ON \"${launcher_args[@]}\" && cmake --build build-remote -j\"$(bash scripts/bx-build-jobs.sh)\" && ctest --test-dir build-remote --output-on-failure --no-tests=error", rerunnable = true }
 
 # The ETS mock DUT with everything else, and every test, including the ones only the DUT
-# build registers. The SOME/IP stack comes from third_party/someip-stack.json:
-# scripts/setup-someip-stack.sh builds it on the machine into the run account's
-# ~/.cache, under a prefix named after its inputs, so later runs with the same inputs
-# reuse it and a machine needs only the tools that script names (`needs` here, the
-# compilers and cmake above).
-dut = { run = "p=\"$(CMAKE_BUILD_PARALLEL_LEVEL=\"$(bash scripts/bx-build-jobs.sh)\" scripts/setup-someip-stack.sh)\" && mapfile -t launcher_args < <(bash scripts/compiler-launcher-args.sh) && cmake -S . -B build-dut -DCMAKE_BUILD_TYPE=Release -DTC8_BUILD_MOCK_DUT=ON -DTC8_BUILD_UNIT_TESTS=ON -DCMAKE_PREFIX_PATH=\"$p\" \"${launcher_args[@]}\" && cmake --build build-dut -j\"$(bash scripts/bx-build-jobs.sh)\" && ctest --test-dir build-dut --output-on-failure --no-tests=error", rerunnable = true, needs = ["java", "quilt", "unzip", "curl", "flock"] }
+# build registers, in the build environment nix/image.lock names (scripts/tc8-env): the
+# SOME/IP stack, both CommonAPI generators and sce-codegen are in the image, so a machine
+# needs Docker and nothing this repository builds. A tree configured in an earlier image
+# is discarded first (scripts/discard-foreign-build-tree.sh), here and in `hosted-ci`.
+dut = { run = "scripts/tc8-env run -- bash -c 'bash scripts/discard-foreign-build-tree.sh build-dut && mapfile -t launcher_args < <(bash scripts/compiler-launcher-args.sh) && cmake -S . -B build-dut -DCMAKE_BUILD_TYPE=Release -DTC8_BUILD_MOCK_DUT=ON -DTC8_BUILD_UNIT_TESTS=ON \"${launcher_args[@]}\" && cmake --build build-dut -j\"$(bash scripts/bx-build-jobs.sh)\" && ctest --test-dir build-dut --output-on-failure --no-tests=error'", rerunnable = true, needs = ["docker"] }
 
 # ⚠ NO `exclude` KEY, and that is deliberate: bx never read one, and bx.toml
 # refuses a key bx does not define. Only what git tracks is sent, so the
@@ -173,19 +164,3 @@ path            = "~/.local/bin/sce-codegen"
 install         = "bash scripts/install-sce-codegen.sh {prefix}"
 install_inputs  = ["scripts/install-sce-codegen.sh", "third_party/sce/VERSION"]
 prefix_file     = "bin/sce-codegen"
-
-# GCC 11, the hosted runner's compiler, which only `hosted-ci` runs (`needed_by` matches
-# its command line), so a machine without it still takes every other run.
-#
-# The compiler is the distribution's package, not a build of bx's: `packages` installs
-# it where the tool is missing, and the install only links it into the tool store,
-# because a tool's `path` must lie under the run account's home. That link is what lets
-# placement RUN `g++-11 --version` on each candidate instead of trusting a name.
-[tools.gcc-11]
-version     = "11"
-check       = "{version}."
-path        = "~/.local/bin/g++-11"
-install     = 'mkdir -p {prefix}/bin && ln -s /usr/bin/g++-11 {prefix}/bin/g++-11'
-prefix_file = "bin/g++-11"
-packages    = ["g++-11"]
-needed_by   = ["CXX=g++-11"]
