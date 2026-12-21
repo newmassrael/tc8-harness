@@ -53,6 +53,21 @@ pub(crate) fn running_match(pattern: &OsStr) -> bool {
         .any(pid_running)
 }
 
+/// The absolute path of the executable `name`: the first directory of `PATH` that
+/// holds it, then the sbin directories, which a non-root `PATH` may lack and where
+/// a distribution puts its daemons. For a program that must be started by an
+/// absolute path, as sshd must (it re-executes itself), and whose directory differs
+/// by system: /usr/sbin on Debian, /bin in the build environment's image.
+pub(crate) fn absolute_program(name: &str) -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .chain(["/usr/sbin", "/usr/local/sbin", "/sbin"].map(std::path::PathBuf::from))
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(name))
+        .find(|p| fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
+}
+
 /// `/proc/<pid>/stat` names a live, non-zombie process. The state is the first
 /// field after the `)` closing the comm (a comm may itself contain `)` or spaces,
 /// hence the LAST one). A pid that has vanished since pgrep listed it is not running.

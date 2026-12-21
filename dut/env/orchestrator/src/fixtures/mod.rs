@@ -253,8 +253,11 @@ fn provision_ssh_netns_dut() -> Result<()> {
     fs::create_dir_all("/run/sshd").context("mkdir /run/sshd (sshd privilege-separation dir)")?;
     let pidfile = format!("{SSHFIX_DIR}/sshd.pid");
     let authkeys = format!("{client}.pub");
+    let sshd = crate::proc::absolute_program("sshd")
+        .context("no sshd on PATH or in an sbin directory (is openssh-server installed?)")?;
     let status = Command::new("ip")
-        .args(["netns", "exec", SSHFIX_NS, "/usr/sbin/sshd"])
+        .args(["netns", "exec", SSHFIX_NS])
+        .arg(&sshd)
         .args(["-o", &format!("Port={SSHFIX_PORT}")])
         .args(["-o", &format!("ListenAddress={}", wire::DUT_IP)])
         .args(["-o", &format!("HostKey={hostkey}")])
