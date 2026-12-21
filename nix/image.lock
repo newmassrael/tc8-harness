@@ -11,5 +11,5 @@
 #
 # The first column selects a line and the last is the registry's digest, the one name
 # of an image that no later push can change; scripts/tc8-env runs <repository>@<digest>.
-x86_64-linux - ghcr.io/newmassrael/tc8-harness-env -
+x86_64-linux wr8224gi28nh2br60q000zxv37vqy5ph ghcr.io/newmassrael/tc8-harness-env sha256:51ba9edb9e9b4c9413ccaceb2a5dfb32f18f102a3af7a0e09829f433e9b0c3b6
 nix 2.36.1 docker.io/nixos/nix sha256:c6d705b3a31501522d4492c4c136d785618a593ea0f30a6be1cbf3e5d8e0fc90
