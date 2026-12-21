@@ -1,0 +1,15 @@
+# The images the tc8-harness build environment runs in, one per line:
+#   <key> <recipe> <repository> <digest>
+#
+# x86_64-linux  The environment flake.nix builds. <recipe> is the hash part of the
+#               image's Nix store path, which changes exactly when something the image
+#               is built from changes. The env-image workflow publishes each new recipe;
+#               'scripts/tc8-env image pin' then writes its line, and
+#               build-test fails while the line names a recipe other than the tree's.
+# nix           The Nix that evaluates and builds the flake where none is installed,
+#               its release in place of a recipe.
+#
+# The first column selects a line and the last is the registry's digest, the one name
+# of an image that no later push can change; scripts/tc8-env runs <repository>@<digest>.
+x86_64-linux - ghcr.io/newmassrael/tc8-harness-env -
+nix 2.36.1 docker.io/nixos/nix sha256:c6d705b3a31501522d4492c4c136d785618a593ea0f30a6be1cbf3e5d8e0fc90

@@ -5016,8 +5016,14 @@ that pins the toolchain and builds the stack from the same declaration, or an OC
 from it, referenced by digest. The hosted and self-hosted jobs, bx (`docs/rfc/0034` image
 declarations), and a developer without bx then all run in the one environment, and a host
 provides only what an environment cannot carry: the kernel's namespaces and the privilege to
-create them. Deferred because it needs a host decision this repository cannot make alone:
-installing Nix, or running the self-hosted netns jobs in a privileged container.
+create them.
+
+**Progress.** `flake.nix` declares the environment (2026-12-21). The env-image workflow
+publishes its image to the GitHub Container Registry, with the source of everything in it,
+under the image's recipe (the hash of what it is built from); `nix/image.lock` names the
+published image by digest, and `scripts/tc8-env` runs a command in it on any host with
+Docker. Left: the lanes and bx's commands still build with the host's tools, and the
+self-hosted netns lanes need Docker for the runner account to run the image privileged.
 
 **Done when:** every CI lane and `bx --command dut` build in an environment named by one digest
 that this repository declares, and no workflow installs a build tool from the host's package

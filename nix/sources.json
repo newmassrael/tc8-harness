@@ -2,7 +2,7 @@
   "sce": {
     "url": "https://github.com/newmassrael/scxml-core-engine.git",
     "rev": "19175ffbb4c17e8992e8cf0197daecee442381c0",
-    "hash": "sha256-EEGZdPSkvg3mWsX19kfxnzahsnPDUuhhv0BTiPs4dl8=",
+    "hash": "sha256-dvbGgJUKwOy2uTmQMrYdepmgY456IyHI/KzNJuVhGOk=",
     "cargoHash": "sha256-4pwGyZ7xFnN61SFSUxDnU7b2n3c1Amy3GchPkbdER0Q="
   },
   "googletest": {

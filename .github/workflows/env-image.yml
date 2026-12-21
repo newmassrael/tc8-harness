@@ -1,0 +1,49 @@
+name: env-image
+
+# Publishes the build environment's image (flake.nix) and its source to the GitHub
+# Container Registry, under the image's recipe: the hash part of its Nix store path,
+# which changes exactly when something the image is built from changes. A push that
+# changes none of that finds its recipe published and ends there. After a new recipe
+# is published, 'scripts/tc8-env image pin' writes its digest into
+# nix/image.lock, and build-test fails until that lock is committed.
+#
+# The publication carries its source: the image's tag followed by -source holds the
+# source of every store path in the image (nix/env-image.sh, bundle), pushed before
+# the image so the image is never published without it.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # flake.nix builds vsomeip from its submodule.
+          submodules: true
+
+      - name: Make room for the Nix store
+        # A new recipe builds the image, fetches every source it is built from and
+        # archives them, more than the runner's free disk holds. The runner's
+        # preinstalled SDKs, none of which this job uses, are most of the rest.
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache
+
+      - name: Publish the image and its source
+        # Nix runs in the nixos/nix image nix/image.lock names (scripts/tc8-env);
+        # the runner gives only Docker.
+        env:
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: scripts/tc8-env image publish

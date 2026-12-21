@@ -94,6 +94,8 @@ EXEMPT: dict[tuple[str, str], str] = {
         "names the render artifact upstream mnemosyne retired, not a document to read",
     ("mnemosyne.toml", "GENERATED.md"):
         "names the render artifact upstream mnemosyne retired, not a document to read",
+    ("nix/tc8.nix", "NOTICE.md"):
+        "names the notice the build writes into the environment image, not a tracked document",
     ("unit_tests/spec_inventory_test.cpp", "memory/some_note.md"):
         "loader fixture: an arbitrary ref string the parser must carry verbatim",
     ("docs/tech-debt.md", "reference_icmp_packet_host_gate.md"):

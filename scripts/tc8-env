@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# Runs a command in the tc8-harness build environment: the image nix/image.lock names,
+# which flake.nix builds and the env-image workflow publishes. A host needs Docker and
+# nothing else, so every lane, every build machine and every developer builds with the
+# same compilers, CMake, SOME/IP stack and generators.
+#
+#   scripts/tc8-env run [--] <command> [args...]
+#       Run <command> in the image, in the current directory. The repository is mounted
+#       at its own path, so the paths a build writes (RPATHs, CMake's cache,
+#       compile_commands.json) name the same files inside the container and out. The
+#       caller's cache directory (XDG_CACHE_HOME, else ~/.cache) is mounted too, so
+#       ccache and Cargo keep what they fetch and compile between runs.
+#       TC8_ENV_IMAGE, when set, names an image to run in place of the locked one: the
+#       one 'load' printed, to try a changed recipe before it is published.
+#   scripts/tc8-env script <file>
+#       Run the bash script <file> in the image, as 'run' runs a command, reading it on
+#       standard input so that the file need not be inside the repository. A workflow
+#       job names it as its shell (defaults.run.shell: <path>/scripts/tc8-env script {0})
+#       to run every step in the image.
+#   scripts/tc8-env image <recipe | bundle <dir> | publish | pin | check>
+#       The image's recipe, source, publication and lock (nix/env-image.sh), through
+#       Nix as 'nix' below runs it.
+#   scripts/tc8-env nix <nix arguments...>
+#       Run Nix on this repository: the installed one, or else the nixos/nix image
+#       nix/image.lock names, whose store is kept in a Docker volume between runs.
+#   scripts/tc8-env load
+#       Build the image from this tree and load it into Docker; prints its reference.
+#   scripts/tc8-env ref [<key>]
+#       Print the image reference nix/image.lock holds for <key> (default: the
+#       environment, x86_64-linux).
+set -euo pipefail
+
+root="$(git rev-parse --show-toplevel)"
+lock="$root/nix/image.lock"
+system=x86_64-linux
+# The repository as git holds it, with its submodules; shallow=1 lets Nix read a
+# shallow clone (a CI checkout, a build machine's copy).
+flake="git+file://$root?shallow=1&submodules=1"
+
+die() {
+    echo "tc8-env: $*" >&2
+    exit 2
+}
+
+ref() {
+    local line repo digest
+    line="$(awk -v key="$1" '$1 == key { print; n++ } END { if (n != 1) exit 1 }' "$lock")" \
+        || die "$lock does not hold exactly one line for $1"
+    read -r _ _ repo digest <<< "$line"
+    [[ "$digest" == sha256:* ]] \
+        || die "$lock names no published image for $1 yet; 'scripts/tc8-env image pin' writes it once the env-image workflow has published it"
+    echo "$repo@$digest"
+}
+
+# Rootless Docker runs a container's root as the caller; a daemon running as root
+# needs the caller's ids, or everything the command writes in the tree is root's.
+user_args() {
+    local options
+    options="$(docker info --format '{{json .SecurityOptions}}')"
+    if [[ "$options" != *rootless* ]]; then
+        echo "--user=$(id -u):$(id -g)"
+    fi
+}
+
+run() {
+    [ "${1:-}" != "--" ] || shift
+    [ $# -gt 0 ] || die "run: no command"
+    case "$PWD/" in
+        "$root"/*) ;;
+        *) die "run: $PWD is not inside $root" ;;
+    esac
+    local image cache name user
+    image="${TC8_ENV_IMAGE:-$(ref "$system")}"
+    cache="${XDG_CACHE_HOME:-$HOME/.cache}"
+    mkdir -p "$cache/tc8-env/home"
+    local args=(--rm --init
+        -v "$root:$root" -v "$cache:$cache" -w "$PWD"
+        -e "HOME=$cache/tc8-env/home" -e "XDG_CACHE_HOME=$cache"
+        -e "CARGO_HOME=$cache/tc8-env/cargo")
+    user="$(user_args)"
+    if [ -n "$user" ]; then
+        args+=("$user")
+    fi
+    # Standard input always reaches the command ('script' sends the script on it); a
+    # terminal only when there is one on both sides.
+    args+=(-i)
+    if [ -t 0 ] && [ -t 1 ]; then
+        args+=(-t)
+    fi
+    # What a build reads from its caller: the lane it runs in, the cores and memory a
+    # build machine granted it, and the repository's own TC8_* settings.
+    for name in CI GITHUB_ACTIONS BX_GRANT_CORES BX_GRANT_MEM_MB CMAKE_GENERATOR \
+        CMAKE_BUILD_PARALLEL_LEVEL CTEST_PARALLEL_LEVEL $(compgen -v TC8_ || true); do
+        if [ -n "${!name+x}" ]; then
+            args+=(-e "$name")
+        fi
+    done
+    exec docker run "${args[@]}" "$image" "$@"
+}
+
+# Runs Nix: the installed one, or the locked nixos/nix image. Its store lives in a
+# volume named after that image, so a new Nix starts a new store rather than finding
+# an older Nix's in place of its own.
+run_nix() {
+    if command -v nix > /dev/null; then
+        nix --extra-experimental-features 'nix-command flakes' "$@"
+        return
+    fi
+    local image volume name
+    image="$(ref nix)"
+    volume="tc8-nix-${image##*sha256:}"
+    volume="${volume:0:20}"
+    local args=(--rm -v "$volume:/nix" -v "$root:$root" -w "$PWD"
+        -e "NIX_CONFIG=experimental-features = nix-command flakes
+cores = ${BX_GRANT_CORES:-0}
+max-jobs = 2")
+    for name in REGISTRY_USER REGISTRY_TOKEN; do
+        if [ -n "${!name+x}" ]; then
+            args+=(-e "$name")
+        fi
+    done
+    # The container runs Nix as its root, which owns neither this tree nor its git
+    # directory; git (and Nix's own git reader) trust the tree only by name.
+    docker run "${args[@]}" "$image" \
+        sh -c 'git config --global --add safe.directory "$1" && shift && exec nix "$@"' \
+        sh "$root" "$@"
+}
+
+load() {
+    local out
+    out="$(run_nix build --no-link --print-out-paths "$flake#packages.$system.image")"
+    if command -v nix > /dev/null; then
+        docker load -i "$out"
+    else
+        local image volume
+        image="$(ref nix)"
+        volume="tc8-nix-${image##*sha256:}"
+        docker run --rm -v "${volume:0:20}:/nix" "$image" cat "$out" | docker load
+    fi | awk '/^Loaded image: / { print $3; found = 1 } END { exit !found }'
+}
+
+case "${1:-}" in
+    run) shift; run "$@" ;;
+    image)
+        shift
+        cd "$root"
+        run_nix run "$flake#env-image" -- "$@"
+        ;;
+    nix) shift; run_nix "$@" ;;
+    script)
+        [ $# -eq 2 ] || die "usage: tc8-env script <file>"
+        run bash --noprofile --norc -eo pipefail -s < "$2"
+        ;;
+    load) load ;;
+    ref) ref "${2:-$system}" ;;
+    *) die "usage: tc8-env run [--] <command...> | script <file> | image <command> | nix <args...> | load | ref [<key>]" ;;
+esac
