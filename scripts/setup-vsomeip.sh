@@ -73,10 +73,10 @@ if [[ -z "${TC8_VSOMEIP_SRC:-}" ]]; then
     fi
 fi
 
-# Install prefix: argv[1] > VSOMEIP_INSTALL_PREFIX > /usr/local. CI passes a
-# job-scoped prefix (/opt/someip-stack, the build-test.yml convention) so the
-# runner never overwrites a host-managed /usr/local SOME/IP stack; local dev
-# keeps /usr/local. The argv form exists for sudo-restricted callers: a
+# Install prefix: argv[1] > VSOMEIP_INSTALL_PREFIX > /usr/local.
+# scripts/setup-someip-stack.sh passes the keyed prefix it builds the whole
+# declared stack into, which is how CI and bx call this; a direct call keeps
+# /usr/local. The argv form exists for sudo-restricted callers: a
 # sudoers command rule without an argument list matches any argv, while
 # passing VAR=val through sudo additionally requires the SETENV tag.
 INSTALL_PREFIX="${1:-${VSOMEIP_INSTALL_PREFIX:-/usr/local}}"
@@ -218,10 +218,10 @@ fi
 # object on the preprocessed source + flags, so rebuilding after the CI checkout
 # wiped build/ (git clean runs before every run) is a cache hit rather than a
 # cold recompile — identical output, purely a wall-clock win. Omitted when ccache
-# is absent so a local or OEM build without it is byte-for-byte unchanged. Under
-# CI this runs as root (sudo), so its store is /root/.cache/ccache, disjoint from
-# the unprivileged harness build's ~/.cache/ccache; the two compile different
-# sources and never contend. Placed before extra_cmake_args so an OEM -D still
+# is absent so a local or OEM build without it is byte-for-byte unchanged. Run
+# through sudo, its store is /root/.cache/ccache, disjoint from the unprivileged
+# harness build's ~/.cache/ccache; the two compile different sources and never
+# contend. Placed before extra_cmake_args so an OEM -D still
 # wins (it can even override the launcher, matching that seam's documented rule).
 ccache_args=()
 if command -v ccache >/dev/null 2>&1; then
@@ -248,14 +248,22 @@ else
     sudo cmake --install build
 fi
 
-# CI runs this whole script as root (build-harness wraps it in `sudo -n` for
-# the /usr/local install above), which leaves the quilt `.pc/`, the patched
-# sources, and build/ root-owned. The next checkout's `git clean` runs as the
-# unprivileged runner user and cannot remove a root-owned tree — git exits 128
-# and blocks every future run. Restore ownership to the invoking user so the
-# tree stays cleanable. No-op on a local non-sudo run (SUDO_USER unset).
+# Run whole through sudo (a /usr/local install), this script leaves what it
+# created root-owned: the quilt `.pc/`, the patched sources and build/ in the
+# tree, and, for the scratch worktree, git's administrative directory for it,
+# which lives in the submodule's git directory (`worktrees/<name>`, and
+# `worktrees/` itself on the first add), outside the tree. The next
+# unprivileged run cannot remove either: `git clean` fails on the tree, and
+# `worktree prune` on the record, after which `worktree add` refuses the
+# destination (git exits 128 and every later run stops there). Give both back to
+# the invoking user. No-op on a run without sudo (SUDO_USER unset).
 if [[ -n "${SUDO_USER:-}" ]]; then
-    chown -R "$SUDO_USER:$SUDO_USER" "$VSOMEIP_DIR"
+    chown -R "$SUDO_USER:" "$VSOMEIP_DIR"
+    admin_dir="$(git -C "$VSOMEIP_DIR" rev-parse --absolute-git-dir)"
+    if [[ "$admin_dir" != "$VSOMEIP_DIR"/* ]]; then
+        chown -R "$SUDO_USER:" "$admin_dir"
+        chown "$SUDO_USER:" "$(dirname "$admin_dir")"
+    fi
 fi
 
 # Name the source tree too when it is not the vendored one: which vsomeip commit
