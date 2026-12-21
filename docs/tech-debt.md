@@ -4957,7 +4957,15 @@ Fail branches are not driven on the wire: no DUT fault resends or withholds the 
 
 ## TD-73 — the reference DUT is compiled in CI only by the self-hosted smoke job
 
-**Status:** OPEN. **Logged:** 2026-11-13, after three pushes waited for a DUT build in CI.
+**Status:** RESOLVED (2026-12-21). **Logged:** 2026-11-13, after three pushes waited for a DUT build in CI.
+
+**How it closed.** The CommonAPI generators became part of the declared SOME/IP stack
+(`third_party/someip-stack.json`), which `scripts/setup-someip-stack.sh` builds for every lane,
+the hosted one included. build-test now configures with the mock DUT on, so it compiles
+`tc8-dut` and the `dut/ets` targets and its ctest runs the DUT-gated unit tests on every push.
+The stack also stopped being two stacks: the hosted job had built CommonAPI 3.2.0 inline while
+the smoke runner used its host's 3.2.4, and both now build the declared 3.2.4. The remaining gap,
+a toolchain that still comes from each host, is TD-74.
 
 **What it is.** The hosted build-test job builds the patched vsomeip, CommonAPI and Boost into
 `/opt/someip-stack` and puts them on `CMAKE_PREFIX_PATH`, then configures with
@@ -4983,3 +4991,34 @@ configure step and run the DUT-gated unit tests that need no privilege.
 
 **Done when:** a hosted CI job compiles `tc8-dut` and runs the DUT-gated unit tests on every
 push, so a DUT build break fails a job that does not depend on a self-hosted runner.
+
+## TD-74 — the build toolchain still comes from each host
+
+**Status:** OPEN. **Logged:** 2026-12-21, when the self-hosted smoke runner moved to a host that
+had never been given the SOME/IP stack's pieces and every smoke run failed at configure for
+twelve days.
+
+**What it is.** `third_party/someip-stack.json` declares the SOME/IP stack by immutable source
+identities, and `scripts/setup-someip-stack.sh` builds it the same way on every lane. What it
+builds WITH is still whatever the host has: the C and C++ compilers, CMake, quilt, the Java
+runtime the CommonAPI generators run on, libpcap and libtins, the Rust toolchain of the
+orchestrator. The stack's key records the compilers, the C library and the machine, so a
+different toolchain builds its own prefix instead of silently reusing another's, but two lanes
+can still test with different toolchains: the hosted job compiles with GCC 11, the build
+machines default to GCC 13 or newer, and a CMake 4 on one of them refused the CommonAPI
+runtimes' sources outright (2026-12-21).
+
+**Risk.** A result can depend on which host produced it, and a host moving (a runner, a build
+machine's upgrade) changes the toolchain under a lane without any change in this repository.
+
+**Fix.** One environment declared in this repository from which every lane runs: a Nix flake
+that pins the toolchain and builds the stack from the same declaration, or an OCI image built
+from it, referenced by digest. The hosted and self-hosted jobs, bx (`docs/rfc/0034` image
+declarations), and a developer without bx then all run in the one environment, and a host
+provides only what an environment cannot carry: the kernel's namespaces and the privilege to
+create them. Deferred because it needs a host decision this repository cannot make alone:
+installing Nix, or running the self-hosted netns jobs in a privileged container.
+
+**Done when:** every CI lane and `bx --command dut` build in an environment named by one digest
+that this repository declares, and no workflow installs a build tool from the host's package
+manager.

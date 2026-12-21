@@ -231,9 +231,9 @@ option(TC8_BUILD_UNIT_TESTS
 # (-DTC8_BUILD_MOCK_DUT=OFF) now needs NONE of this stack installed. An out-of-tree
 # case that wants it links it itself via TC8_EXTRA_CASE_LIBS (src/harness).
 if(TC8_BUILD_MOCK_DUT)
-    find_package(vsomeip3 REQUIRED)
-    find_package(CommonAPI REQUIRED)
-    find_package(CommonAPI-SomeIP REQUIRED)
+    # The declared stack, and nothing else (Boost, vsomeip3, both CommonAPI runtimes
+    # and both code generators).
+    include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/tc8_someip_stack.cmake)
 
     # Demote vsomeip / CommonAPI third-party include dirs to SYSTEM (same idiom as
     # the SCE demotion above) so a first-party strict-warning gate on the DUT does

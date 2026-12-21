@@ -25,25 +25,24 @@ jobs:
   refresh:
     name: capture + decode + push
     # Same self-hosted netns runner as smoke-test.yml — needs sudo
-    # NOPASSWD for setup-vsomeip.sh + the orchestrator binary + cmake.
+    # NOPASSWD for the orchestrator binary.
     runs-on: [self-hosted, netns]
-    # Cold path: vsomeip rebuild + harness build + 543-case smoke run +
+    # Cold path: SOME/IP stack build + harness build + 543-case smoke run +
     # decode + push ≈ 30 min. Set the cap high enough to absorb the
     # cold path and rely on test logic to bound runtime.
     timeout-minutes: 120
     env:
       CMAKE_BUILD_PARALLEL_LEVEL: '4'
-      # Steer find_package(vsomeip3) to the job-scoped install — the runner
-      # host's /usr/local may carry an operator-managed SOME/IP stack that
-      # CI must neither overwrite nor silently load (see build-harness).
-      CMAKE_PREFIX_PATH: /opt/someip-stack
     steps:
       - uses: actions/checkout@v5
         with:
           submodules: recursive
 
-      - name: Apply vsomeip patch series + reinstall (idempotent)
-        run: sudo -n ./scripts/setup-vsomeip.sh /opt/someip-stack
+      - name: SOME/IP stack (third_party/someip-stack.json)
+        # The declared stack, as build-harness builds it (see there).
+        run: |
+          prefix="$(scripts/setup-someip-stack.sh)"
+          echo "CMAKE_PREFIX_PATH=$prefix" >> "$GITHUB_ENV"
 
       - name: Configure
         run: |

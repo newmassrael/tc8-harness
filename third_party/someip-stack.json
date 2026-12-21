@@ -1,0 +1,31 @@
+{
+  "boost": {
+    "version": "1.75.0",
+    "url": "https://archives.boost.io/release/1.75.0/source/boost_1_75_0.tar.gz",
+    "sha256": "aeb26f80e80945e82ee93e5939baebdca47b9dee80a07d3144be1e1a6a66dd6a",
+    "libraries": [
+      "filesystem"
+    ]
+  },
+  "commonapi_core_runtime": {
+    "version": "3.2.4",
+    "git": "https://github.com/COVESA/capicxx-core-runtime.git",
+    "commit": "0e1d97ef0264622194a42f20be1d6b4489b310b5",
+    "patches": "patches/capicxx-core-runtime"
+  },
+  "commonapi_someip_runtime": {
+    "version": "3.2.4",
+    "git": "https://github.com/COVESA/capicxx-someip-runtime.git",
+    "commit": "86dfd69802e673d00aed0062f41eddea4670b571"
+  },
+  "commonapi_core_generator": {
+    "version": "3.2.15",
+    "url": "https://github.com/COVESA/capicxx-core-tools/releases/download/3.2.15/commonapi_core_generator.zip",
+    "sha256": "ffe593c94f98078edcddcfd322f2cda34c0433f978c912c8e5db803a4a118702"
+  },
+  "commonapi_someip_generator": {
+    "version": "3.2.15",
+    "url": "https://github.com/COVESA/capicxx-someip-tools/releases/download/3.2.15/commonapi_someip_generator.zip",
+    "sha256": "587123eaf7d4b95fab83fd6667076a71195f04364e066d53124ba7ebec69f859"
+  }
+}

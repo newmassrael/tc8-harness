@@ -17,12 +17,10 @@
 # there — the SDK's own gate ran on exactly one self-hosted runner. Splitting the
 # layers is what lets the SDK and its gate stand on their own.
 #
-# The generator probes are scoped to the ETS branch for the same reason: they are
-# layer 2's toolchain, and a REQUIRED probe at this file's top level would fail a
-# configure that only wants layer 1.
+# The generator probes belong to the ETS branch for the same reason: they are layer
+# 2's toolchain. They run with the rest of that stack in cmake/tc8_someip_stack.cmake,
+# under the same TC8_BUILD_MOCK_DUT gate, which also checks their version.
 if(TC8_BUILD_MOCK_DUT)
-    find_program(COMMONAPI_CORE_GEN   commonapi-core-generator   REQUIRED)
-    find_program(COMMONAPI_SOMEIP_GEN commonapi-someip-generator REQUIRED)
     add_subdirectory(ets)
 endif()
 

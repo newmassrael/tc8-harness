@@ -77,11 +77,6 @@ jobs:
       # stock Ubuntu runner.
       CMAKE_GENERATOR: Unix Makefiles
       CMAKE_BUILD_PARALLEL_LEVEL: '4'
-      # Single source for the Boost pin: the source-build step, the cache key,
-      # and the sha256 verification all derive from these two. vsomeip 3.7.3
-      # needs Boost >= 1.75; ubuntu-22.04 apt tops out at 1.74.
-      BOOST_VERSION: '1.75.0'
-      BOOST_SHA256: aeb26f80e80945e82ee93e5939baebdca47b9dee80a07d3144be1e1a6a66dd6a
     steps:
       - uses: actions/checkout@v5
         with:
@@ -111,81 +106,32 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/clang-format" --version
 
-      # Resolve the PINNED vsomeip commit (the submodule gitlink SHA in the
-      # checked-out tree) so the cache key below can fold it in. .gitmodules
-      # carries only the submodule URL/path, NOT the pin — so a pin bump alone
-      # would not change a .gitmodules-hashed key, silently reusing a stale
-      # build. Reading the gitlink is what makes a bump invalidate the cache.
-      - name: Resolve pinned vsomeip commit
-        id: vsomeip-pin
-        run: echo "sha=$(git rev-parse HEAD:third_party/vsomeip)" >> "$GITHUB_OUTPUT"
+      # The SOME/IP stack (Boost, the patched vsomeip, both CommonAPI runtimes and
+      # both code generators) from third_party/someip-stack.json, by the same
+      # recipe as the self-hosted lanes and a developer (scripts/setup-someip-
+      # stack.sh). Its prefix is named after everything the stack is built from
+      # -- the declaration, the recipe, the vsomeip commit and patch series, the
+      # compilers -- so the cache is keyed on that name and no list of inputs is
+      # kept here to drift from the script's. Until 2026-12-21 this job built
+      # CommonAPI 3.2.0 inline while the smoke runner used its host's 3.2.4.
+      - name: Name the SOME/IP stack's prefix
+        id: someip-stack
+        run: |
+          key="$(scripts/setup-someip-stack.sh key)"
+          prefix="$(scripts/setup-someip-stack.sh prefix)"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
 
-      - name: Cache vsomeip (patched) + CommonAPI builds
-        id: cache-someip-deps
+      - name: Cache the SOME/IP stack
         uses: actions/cache@v5
         with:
-          path: |
-            /opt/someip-stack
-          # Cache key folds in (a) the pinned vsomeip submodule commit (its
-          # gitlink SHA, resolved in the step above), (b) the quilt patch
-          # series + every patch body, and (c) the CommonAPI tag pair and
-          # Boost pin. Any of those changing invalidates the cache and forces
-          # a rebuild — that's what keeps RPC_07/_08 (which depend on
-          # patches/vsomeip/0001-*) honest across PRs, and what makes a
-          # submodule pin bump take effect.
-          key: someip-stack-v3-${{ runner.os }}-${{ steps.vsomeip-pin.outputs.sha }}-${{ hashFiles('patches/vsomeip/series', 'patches/vsomeip/*.patch') }}-capi3.2.0-boost${{ env.BOOST_VERSION }}
+          path: ${{ steps.someip-stack.outputs.prefix }}
+          key: someip-stack-${{ runner.os }}-${{ steps.someip-stack.outputs.key }}
 
-      - name: Build & install patched vsomeip + CommonAPI from source
-        if: steps.cache-someip-deps.outputs.cache-hit != 'true'
+      - name: Build the SOME/IP stack (a cache hit only confirms it)
         run: |
-          # vsomeip is vendored via third_party/vsomeip (submodule) and
-          # patched in place by patches/vsomeip/series before build.
-          # CommonAPI core + CommonAPI-SomeIP remain upstream tarballs
-          # because we don't patch them. Everything installs to
-          # /opt/someip-stack so CMAKE_PREFIX_PATH stays single-rooted.
-          sudo mkdir -p /opt/someip-stack
-          sudo chown "$USER" /opt/someip-stack
-
-          # Boost (filesystem) from source into the same prefix: setup-vsomeip.sh
-          # points CMAKE_PREFIX_PATH at the install prefix, so this copy wins over
-          # the apt headers, and its lib lands next to libvsomeip3 where the
-          # $ORIGIN rpath resolves it at runtime. Mirrors the self-hosted runner,
-          # which provides a source-built Boost outside apt as well. The tarball is
-          # sha256-verified before use — it is compiled and sudo-installed into the
-          # runtime stack, so an unverified download would be a supply-chain hole.
-          boost_uscore="${BOOST_VERSION//./_}"
-          curl -fsSL -o "$HOME/boost.tar.gz" \
-            "https://archives.boost.io/release/${BOOST_VERSION}/source/boost_${boost_uscore}.tar.gz"
-          echo "${BOOST_SHA256}  $HOME/boost.tar.gz" | sha256sum -c -
-          tar -xzf "$HOME/boost.tar.gz" -C "$HOME"
-          (cd "$HOME/boost_${boost_uscore}" \
-            && ./bootstrap.sh --prefix=/opt/someip-stack --with-libraries=filesystem \
-            && ./b2 -j4 variant=release link=shared threading=multi install)
-
-          # vsomeip via setup-vsomeip.sh (idempotent quilt push + cmake).
-          # The argv prefix overrides the script's /usr/local default so
-          # CI builds land alongside Boost + CommonAPI.
-          sudo ./scripts/setup-vsomeip.sh /opt/someip-stack
-
-          export CMAKE_PREFIX_PATH=/opt/someip-stack
-          mkdir -p ~/work && cd ~/work
-
-          git clone --depth=1 --branch 3.2.0 \
-            https://github.com/COVESA/capicxx-core-runtime.git
-          cmake -S capicxx-core-runtime -B capicxx-core-runtime/build \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_INSTALL_PREFIX=/opt/someip-stack
-          cmake --build capicxx-core-runtime/build -j4
-          sudo cmake --install capicxx-core-runtime/build
-
-          git clone --depth=1 --branch 3.2.0 \
-            https://github.com/COVESA/capicxx-someip-runtime.git
-          cmake -S capicxx-someip-runtime -B capicxx-someip-runtime/build \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_INSTALL_PREFIX=/opt/someip-stack \
-            -DCMAKE_PREFIX_PATH=/opt/someip-stack
-          cmake --build capicxx-someip-runtime/build -j4
-          sudo cmake --install capicxx-someip-runtime/build
+          prefix="$(scripts/setup-someip-stack.sh)"
+          echo "CMAKE_PREFIX_PATH=$prefix" >> "$GITHUB_ENV"
 
       - name: Cache sce-codegen binary
         id: cache-sce-codegen
@@ -207,13 +153,14 @@ jobs:
         run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Configure (embed SCE)
-        # MOCK_DUT off: no CommonAPI generators here (see docs/tech-debt.md TD-73).
+        # The mock DUT is ON (the default), so tc8-dut, dut/ets and the DUT-gated
+        # unit tests build and run here on every push rather than only on the
+        # self-hosted smoke runner (docs/tech-debt.md TD-73). The stack step
+        # supplies the generators that once kept it off.
         run: |
-          export CMAKE_PREFIX_PATH=/opt/someip-stack:$CMAKE_PREFIX_PATH
           cmake -S . -B build \
             -DCMAKE_BUILD_TYPE=Release \
-            -DTC8_SCE_FIND_PACKAGE=OFF \
-            -DTC8_BUILD_MOCK_DUT=OFF
+            -DTC8_SCE_FIND_PACKAGE=OFF
 
       - name: Build tc8-harness + unit tests
         run: cmake --build build -j4
@@ -231,7 +178,6 @@ jobs:
         # link/coexistence proof runs on the self-hosted smoke job
         # (scripts/check-suite-producer.sh).
         run: |
-          export CMAKE_PREFIX_PATH=/opt/someip-stack:$CMAKE_PREFIX_PATH
           cmake -S . -B build-suite-cfg \
             -DCMAKE_BUILD_TYPE=Release \
             -DTC8_SCE_FIND_PACKAGE=OFF \

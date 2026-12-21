@@ -1,0 +1,23 @@
+From: tc8-harness
+Subject: [PATCH] Include <string> where Types.hpp uses std::string
+
+Types.hpp declares ConnectionId_t and two virtual members as std::string
+but includes only <cstdint>, <functional>, <unordered_set>, <memory> and
+<tuple>, so it compiled only while one of those pulled <string> in. The
+libstdc++ of newer GCC releases no longer does, and every translation
+unit that includes CommonAPI.hpp fails with "return type std::string is
+incomplete" (measured on a build machine's default compiler, 2026-12-21).
+Upstream master is still the 3.2.4 tag, with no fix to take instead.
+
+diff --git a/include/CommonAPI/Types.hpp b/include/CommonAPI/Types.hpp
+index a1dd83c..1eb36a8 100644
+--- a/include/CommonAPI/Types.hpp
++++ b/include/CommonAPI/Types.hpp
+@@ -14,6 +14,7 @@
+ #include <functional>
+ #include <unordered_set>
+ #include <memory>
++#include <string>
+ #include <tuple>
+ 
+ #ifndef _WIN32

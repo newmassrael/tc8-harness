@@ -100,9 +100,11 @@ no script-engine clock dependency.
 - cmake 3.16+
 - libpcap-dev, libtins-dev
 - quilt (`sudo apt install quilt`) — drives the vsomeip patch series
-- Boost >= 1.75 (filesystem) — vsomeip 3.7.3 dependency; ubuntu-22.04's apt
-  tops out at 1.74, so build from source there (the hosted CI does the same)
 - python3 (spec inventory tooling)
+- for the ETS mock DUT (`TC8_BUILD_MOCK_DUT`, on by default): CMake 3.19+, git,
+  curl, unzip, flock and a Java runtime (8 or newer, for the CommonAPI code
+  generators). Everything else it links comes from
+  [the SOME/IP stack](#the-someip-stack) script; nothing has to be installed by hand.
 
 ### Bootstrap (fresh clone)
 
@@ -110,8 +112,8 @@ no script-engine clock dependency.
 git clone --recursive <repo-url> tc8-harness
 cd tc8-harness
 git config core.hooksPath .githooks    # enable in-tree commit-msg validator (COMMIT_FORMAT.md)
-sudo ./scripts/setup-vsomeip.sh        # quilt push -a → cmake build → install to /usr/local
-cmake -B build -DTC8_SCE_FIND_PACKAGE=OFF
+cmake -B build -DTC8_SCE_FIND_PACKAGE=OFF \
+      -DCMAKE_PREFIX_PATH="$(scripts/setup-someip-stack.sh)"
 cmake --build build -j4
 ```
 
@@ -119,13 +121,46 @@ If the clone is non-recursive, populate the submodule first:
 
 ```sh
 git submodule update --init --recursive
-sudo ./scripts/setup-vsomeip.sh
 ```
 
-`setup-vsomeip.sh` takes the install prefix as `argv[1]` (or
-`VSOMEIP_INSTALL_PREFIX`; default `/usr/local`) so CI can install to a
-job-scoped `/opt/someip-stack` without touching a host-managed
-`/usr/local` stack. It always resets the submodule to the pinned sources
+A tester-only build (`-DTC8_BUILD_MOCK_DUT=OFF`) needs no SOME/IP stack at all.
+
+### The SOME/IP stack
+
+The ETS mock DUT links Boost, the patched vsomeip and the two CommonAPI runtimes, and
+runs the two CommonAPI code generators. Which version of each is declared once, in
+`third_party/someip-stack.json`, by an identity that cannot move: a sha256 for a
+downloaded archive, a commit for a git source. vsomeip is the `third_party/vsomeip`
+submodule plus `patches/vsomeip/`.
+
+`scripts/setup-someip-stack.sh` is the one recipe that builds that declaration, and
+every path uses it: a developer, the hosted and self-hosted CI jobs, and a bx build
+(`bx --command dut`). It needs no root. It builds into a prefix under
+`~/.cache/tc8-harness/someip-stack/` named after everything the build reads (the
+declaration, the recipe, the vsomeip commit and patch series, the compilers and the
+machine), prints that prefix, and reuses it the next time the inputs are the same. A
+finished prefix is read-only; one unused for 30 days is removed by a later run. Pass the
+prefix to CMake:
+
+```sh
+cmake -S . -B build -DCMAKE_PREFIX_PATH="$(scripts/setup-someip-stack.sh)"
+```
+
+The configure refuses a stack that is not the declared one (`cmake/tc8_someip_stack.cmake`):
+a CommonAPI, CommonAPI-SomeIP, Boost or generator of another version fails it, naming
+what it found and where. vsomeip is checked by its source instead of a version number,
+because `TC8_VSOMEIP_SRC` may point at a consumer's own tree.
+
+To change a component, edit the declaration (version, URL, and the sha256 or commit of
+that exact source). Every lane picks the change up from there; no workflow lists versions.
+
+`scripts/setup-someip-stack.sh --prefix DIR` builds into a directory of your choosing
+instead (a container image, a host-wide install), with no key and no reuse.
+
+`setup-vsomeip.sh` is the vsomeip step of the stack script, and can be
+run alone. It takes the install prefix as `argv[1]` (or
+`VSOMEIP_INSTALL_PREFIX`; default `/usr/local`), and asks for sudo
+only when it cannot write that prefix. It always resets the submodule to the pinned sources
 before re-applying the patch stack — restoring modified tracked files AND
 dropping files a previous apply created (keeping `build/` for incremental
 rebuilds) — so re-runs are idempotent from any prior state, including
@@ -154,13 +189,13 @@ editing the base series, through three environment seams:
 ```sh
 TC8_EXTRA_VSOMEIP_PATCHES=/path/to/oem/patches \
 TC8_EXTRA_VSOMEIP_CMAKE_ARGS="-DENABLE_MY_FEATURE=ON" \
-sudo -E ./scripts/setup-vsomeip.sh /opt/oem-someip
+scripts/setup-someip-stack.sh
 ```
 
-All unset => the public build, byte-identical. If the OEM caches the
-install, the cache key must hash the OEM patch dir + flags too — a key
-covering only `patches/vsomeip/` reuses stale builds when the OEM layer
-changes.
+All unset => the public build, byte-identical. All three are part of the
+stack's key, so a changed OEM layer or flag builds a new prefix rather than
+reusing one built without it. An OEM caching the prefix elsewhere keys that
+cache on `scripts/setup-someip-stack.sh key` for the same reason.
 
 #### Pinning the vsomeip source independently (`TC8_VSOMEIP_SRC`)
 
@@ -178,7 +213,7 @@ advanced when the consumer chooses.
 ```sh
 TC8_VSOMEIP_SRC=/path/to/oem/third_party/vsomeip \
 TC8_EXTRA_VSOMEIP_PATCHES=/path/to/oem/patches \
-sudo -E ./scripts/setup-vsomeip.sh /opt/oem-someip
+scripts/setup-someip-stack.sh
 ```
 
 Rules that come with it:
@@ -224,7 +259,7 @@ renaming of the patch that introduces it.
 
 ```sh
 TC8_EXTRA_VSOMEIP_CMAKE_ARGS="-DENABLE_TC8_ANSWER_MULTICAST_FIND=OFF" \
-sudo -E ./scripts/setup-vsomeip.sh /opt/oem-someip
+scripts/setup-someip-stack.sh
 ```
 
 That row's two sides are not equally backed, which is worth knowing before
@@ -261,7 +296,7 @@ quilt add <files-to-edit>
 quilt refresh
 quilt header -e 0002-<short-name>.patch    # add Subject + body explaining why
 cd ../..
-sudo ./scripts/setup-vsomeip.sh             # reset, re-push, rebuild, reinstall
+scripts/setup-someip-stack.sh               # the series is part of the stack's key: a new prefix
 ```
 
 `patches/vsomeip/0001-relax-return-code-on-requests.patch` is the
@@ -577,8 +612,8 @@ Optional 2nd veth pair for `USAGE_01` (Topology 2, `SECOND_VETH=1`):
 
 ### Quick smoke test (recommended first run)
 
-After `cmake --build build -j4` finishes and `setup-vsomeip.sh` has
-installed the patched vsomeip:
+After `cmake --build build -j4` finishes against the stack
+`scripts/setup-someip-stack.sh` built:
 
 The Rust **orchestrator** (`tc8-orchestrator`) is the sole driver — the bash
 `smoke-test.sh` was retired once the orchestrator reached full parity. Build it
@@ -1303,23 +1338,23 @@ matrix, and a third guards the workflow files themselves:
 
 | workflow                 | runner                  | scope                                                                                                  |
 | ------------------------ | ----------------------- | ------------------------------------------------------------------------------------------------------ |
-| `build-test.yml`         | `ubuntu-22.04` (hosted) | submodule init → Boost 1.75 + `setup-vsomeip.sh` (patched) + CommonAPI into `/opt/someip-stack` → `cmake build` → `ctest` → `--list-cases --vs-spec` drift gate |
-| `smoke-test.yml`         | self-hosted `[netns]`   | `setup-vsomeip.sh /opt/someip-stack` (idempotent reset/push) → harness build → orchestrator build (`cd dut/env/orchestrator && cargo build`) → `sudo -n .../tc8-orchestrator --workers 4` (positive + `--negative`) |
+| `build-test.yml`         | `ubuntu-22.04` (hosted) | submodule init → `setup-someip-stack.sh` (cached by its key) → `cmake build` with the mock DUT → `ctest` → `--list-cases --vs-spec` drift gate |
+| `smoke-test.yml`         | self-hosted `[netns]`   | `setup-someip-stack.sh` (reused by its key) → harness build → orchestrator build (`cd dut/env/orchestrator && cargo build`) → `sudo -n .../tc8-orchestrator --workers 4` (positive + `--negative`) |
 | `workflow-hygiene.yml`   | `ubuntu-22.04` (hosted) | `tools/workflow_runner_audit.py` — self-hosted runner trigger gate (below); runs on any change under `.github/workflows/` |
 
 Both workflows pass `submodules: recursive` to `actions/checkout@v4` so
-`third_party/vsomeip` is populated before any build step. The hosted
-build caches `/opt/someip-stack` keyed by the patch series + submodule
-SHA + dependency pins — changing `patches/vsomeip/*` invalidates the
-cache. Every CI job (hosted and self-hosted) installs and consumes
-vsomeip under the job-scoped `/opt/someip-stack`, never `/usr/local`:
-the self-hosted runner's `/usr/local` may carry an operator-managed
-SOME/IP stack, and a CI reinstall there would overwrite it (and a
-mid-suite restore of it would swap the runtime under the DUT — both
-observed as mass no-verdict smoke failures). The DUT and harness binaries
-carry a build-time RPATH to `/opt/someip-stack` (`setup-vsomeip.sh`'s
-`$ORIGIN` RUNPATH), so the DUT binds the libvsomeip3 it was built against
-rather than a divergent `/usr/local` copy.
+`third_party/vsomeip` is populated before any build step. Both build the
+SOME/IP stack with `scripts/setup-someip-stack.sh` ([The SOME/IP
+stack](#the-someip-stack)): the hosted job caches the prefix under the
+script's key, the self-hosted runner keeps it in its account's `~/.cache`,
+and in both any change to the declaration, the recipe, the vsomeip commit or
+the patch series names a new prefix. No CI job reads or writes the host's
+`/usr/local`: the self-hosted runner's may carry an operator-managed
+SOME/IP stack, and a CI reinstall there would overwrite it (and a mid-suite
+restore of it would swap the runtime under the DUT — both observed as mass
+no-verdict smoke failures). The DUT and harness binaries carry a build-time
+RPATH to the stack's prefix and its libraries carry `$ORIGIN`, so the DUT
+binds the libraries it was built against.
 
 ### Self-hosted runner (`[netns]` label)
 
@@ -1331,21 +1366,18 @@ provide that. Provision a self-hosted runner once per host:
 # 1. install the actions runner under /opt/actions-runner (per-GitHub docs)
 # 2. apply the [self-hosted, netns] labels at registration time
 # 3. install build deps (cmake, build-essential, quilt, libpcap-dev,
-#    libtins-dev, and a Rust toolchain — cargo — for the orchestrator)
-#    plus Boost >= 1.75 from source (vsomeip 3.7.3 floor; 22.04's apt
-#    boost is 1.74)
-# 4. add a sudoers fragment so the runner can run the orchestrator,
-#    setup-vsomeip.sh and the testability-*-sp-check.sh observable checks
-#    non-interactively (setup-vsomeip's `sudo cmake --install` runs as
-#    root-from-root, no extra entry needed; the rules name the command
-#    WITHOUT an argument list, so they match the job-prefix argv
-#    `setup-vsomeip.sh /opt/someip-stack` as-is):
+#    libtins-dev, git, curl, unzip, a Java runtime for the CommonAPI
+#    generators, and a Rust toolchain — cargo — for the orchestrator).
+#    Nothing of the SOME/IP stack: each job builds the declared one into
+#    the runner account's ~/.cache (scripts/setup-someip-stack.sh checks
+#    the tools above by name first).
+# 4. add a sudoers fragment so the runner can run the orchestrator and
+#    the testability-*-sp-check.sh observable checks non-interactively:
 sudo tee /etc/sudoers.d/tc8-runner <<'EOF'
 %docker ALL=(root) NOPASSWD: /opt/actions-runner/_work/tc8-harness/tc8-harness/dut/env/orchestrator/target/debug/tc8-orchestrator
 %docker ALL=(root) NOPASSWD: /opt/actions-runner/_work/tc8-harness/tc8-harness/dut/env/testability-eth-sp-check.sh
 %docker ALL=(root) NOPASSWD: /opt/actions-runner/_work/tc8-harness/tc8-harness/dut/env/testability-ip-static-check.sh
 %docker ALL=(root) NOPASSWD: /opt/actions-runner/_work/tc8-harness/tc8-harness/dut/env/testability-ipv6-static-check.sh
-%docker ALL=(root) NOPASSWD: /opt/actions-runner/_work/tc8-harness/tc8-harness/scripts/setup-vsomeip.sh
 EOF
 # 5. `sudo systemctl enable --now actions.runner.<owner>-<repo>.<runner-name>.service`
 ```
@@ -1411,7 +1443,7 @@ through `tc8-harness` without a licensing question: it is not part of the
 Apache License 2.0 above, and it does not cover SCE used outside `tc8-harness`
 or a modified SCE.
 
-Runtime dependencies (libpcap, libtins, Boost, CommonAPI) are linked
-from the system or built from upstream sources by `scripts/setup-vsomeip.sh`
-and the build-test workflow; consult those projects for their respective
-licenses.
+Runtime dependencies are linked from the system (libpcap, libtins) or built
+from the upstream sources `third_party/someip-stack.json` pins (Boost, CommonAPI
+and its code generators) by `scripts/setup-someip-stack.sh`; consult those
+projects for their respective licenses.

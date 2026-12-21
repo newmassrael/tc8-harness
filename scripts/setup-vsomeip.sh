@@ -235,13 +235,14 @@ cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo \
       "${ccache_args[@]}" \
       "${extra_cmake_args[@]}"
 cmake --build build -j4
-# Install with sudo only when we are not already root. The script is
-# routinely run as root (CI wraps it in `sudo -n`, and the comment below
-# depends on that), and in that mode `sudo` adds nothing but a dependency —
-# one a minimal root environment such as a container image does not have,
-# where the unconditional call failed with `sudo: command not found` after a
-# complete build. Non-root callers are unaffected.
-if [[ $EUID -eq 0 ]]; then
+# Install with sudo only when this user cannot write the prefix. As root,
+# `sudo` adds nothing but a dependency — one a minimal root environment such
+# as a container image does not have, where the unconditional call failed with
+# `sudo: command not found` after a complete build. A prefix the user owns
+# (scripts/setup-someip-stack.sh builds into one under ~/.cache) needs no
+# privilege at all, and asking for it would fail every unattended run whose
+# sudoers does not name this command.
+if [[ $EUID -eq 0 ]] || { mkdir -p "$INSTALL_PREFIX" 2>/dev/null && [[ -w "$INSTALL_PREFIX" ]]; }; then
     cmake --install build
 else
     sudo cmake --install build

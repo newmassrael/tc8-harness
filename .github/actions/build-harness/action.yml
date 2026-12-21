@@ -1,35 +1,39 @@
 name: Build harness
 description: >
-  vsomeip patch-series reinstall + cmake configure + harness/tc8-dut
-  build. Shared by smoke-test.yml and lwip-sweep.yml so the build
+  SOME/IP stack (third_party/someip-stack.json) + cmake configure +
+  harness/tc8-dut build. Shared by smoke-test.yml and lwip-sweep.yml so the build
   recipe cannot drift between the push gate and the weekly sweep.
 runs:
   using: composite
   steps:
-    - name: Apply vsomeip patch series + reinstall (idempotent)
-      # Re-runs `scripts/setup-vsomeip.sh` so the runner's vsomeip
-      # install always matches `third_party/vsomeip` HEAD + the
-      # checked-in `patches/vsomeip/series`. Without this, RPC_07/_08
-      # (which depend on patches/vsomeip/0001-relax-return-code-on-requests)
-      # would silently regress whenever the submodule SHA or patch
-      # series changes between PRs.
+    - name: SOME/IP stack (third_party/someip-stack.json)
+      # The whole stack the DUT builds against -- Boost, the patched vsomeip,
+      # both CommonAPI runtimes and both code generators -- built from its
+      # declaration by scripts/setup-someip-stack.sh, the recipe every other
+      # path uses too. It lands in a prefix under the runner account's
+      # ~/.cache named after the stack's inputs (the declaration, the recipe,
+      # the vsomeip commit and patch series, the compilers), so a run with
+      # the same inputs reuses the prefix and any changed input builds a new
+      # one. No root, and nothing from the host's /usr/local: the host gives
+      # only the tools the script checks for by name.
       #
-      # Installs to the job-scoped /opt/someip-stack (the build-test.yml
-      # convention), NEVER to /usr/local: the runner host's /usr/local may
-      # carry an operator-managed SOME/IP stack, and overwriting it (or the
-      # DUT silently loading it mid-suite) corrupts both sides. The prefix
-      # rides argv, not VSOMEIP_INSTALL_PREFIX, because the sudoers command
-      # rule matches any argv while env assignment would need SETENV.
+      # Until 2026-12-21 this step installed vsomeip alone and the configure
+      # took CommonAPI, Boost and the generators from the host's /usr/local,
+      # a prerequisite nothing declared. When the runner moved to a host that
+      # had never been given them, every run failed at configure from
+      # 2026-12-09 on.
+      #
       # Runtime resolution needs no ldconfig/LD_LIBRARY_PATH: the harness
-      # binaries carry a build RPATH to the prefix and libvsomeip3 carries
-      # $ORIGIN for its dlopen'ed plugins (see setup-vsomeip.sh).
-      #
-      # NOPASSWD requirement: extend /etc/sudoers.d/tc8-runner so the
-      # runner can invoke the checked-out setup-vsomeip.sh (and the
-      # inner `sudo cmake --install`) without interactive auth. See
-      # README §CI for the full sudoers fragment.
+      # binaries carry a build RPATH to the prefix and the stack's libraries
+      # carry $ORIGIN (see the two setup scripts). CMAKE_PREFIX_PATH goes to
+      # every later step of the job, including the fresh configures of
+      # scripts/check-suite-producer.sh.
       shell: bash
-      run: sudo -n ./scripts/setup-vsomeip.sh /opt/someip-stack
+      # An assignment, not a substitution inside echo: only the assignment
+      # carries the script's exit status to bash -e.
+      run: |
+        prefix="$(scripts/setup-someip-stack.sh)"
+        echo "CMAKE_PREFIX_PATH=$prefix" >> "$GITHUB_ENV"
 
     - name: Resolve sce-codegen at the pinned revision
       # The configure-time pin check refuses a generator built from any revision
@@ -60,9 +64,9 @@ runs:
         echo "SCE_CODEGEN=${store}/bin/sce-codegen" >> "$GITHUB_ENV"
 
     - name: Configure
-      # CMAKE_PREFIX_PATH steers find_package(vsomeip3) to the job-scoped
-      # install above — deterministic even when /usr/local holds a foreign
-      # vsomeip. CommonAPI still resolves from the host (/usr/local).
+      # CMAKE_PREFIX_PATH (from the stack step) puts the declared stack ahead
+      # of anything the host holds, and cmake/tc8_someip_stack.cmake refuses
+      # any component that is not the declared version.
       #
       # ccache (when present) launches every compile. The checkout wipes build/
       # before each run (clean: true, the hermetic default we keep), so without a
@@ -76,7 +80,6 @@ runs:
       # compiler unchanged.
       shell: bash
       run: |
-        export CMAKE_PREFIX_PATH=/opt/someip-stack${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}
         mapfile -t launcher_args < <(scripts/compiler-launcher-args.sh)
         cmake -S . -B build \
           -DCMAKE_BUILD_TYPE=Release \
