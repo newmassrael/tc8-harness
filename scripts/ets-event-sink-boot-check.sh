@@ -16,16 +16,36 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 log="$work/dut.log"
 
-# The DUT runs until signalled; timeout SIGTERMs it once it has registered
-# (expected, exit 124). The verdict is read from the log, not the exit code:
-# registration and the seam log line are emitted at startup, before any SD
+# Boot the DUT for 5 s and stop it. It runs until signalled; timeout SIGTERMs it once
+# it has registered (expected, exit 124). The verdict is read from the log, not the
+# exit code: registration and the seam log line are emitted at startup, before any SD
 # networking, so this is robust without netns / multicast.
-timeout 5 env \
-    COMMONAPI_CONFIG="$ROOT/dut/dut_service/commonapi.ini" \
-    VSOMEIP_CONFIGURATION="$ROOT/dut/dut_service/vsomeip.json" \
-    VSOMEIP_APPLICATION_NAME=tc8-dut \
-    VSOMEIP_BASE_PATH="$work" \
-    "$DUT_BIN" >"$log" 2>&1
+#
+# A DUT that does not end on SIGTERM is a failure of its own, and this check must
+# say so rather than wait for it: plain `timeout 5` waits for the child after the
+# signal for as long as it takes, which held a whole test run until its job's
+# deadline. -k 5 kills it 5 s after the SIGTERM, and that kill (exit 137) fails the
+# check with the log, which names where shutdown stopped.
+# $1 = log file, $2 = vsomeip base path; the remaining arguments are extra env.
+boot_dut() {
+    boot_log=$1
+    base=$2
+    shift 2
+    timeout -k 5 5 env \
+        COMMONAPI_CONFIG="$ROOT/dut/dut_service/commonapi.ini" \
+        VSOMEIP_CONFIGURATION="$ROOT/dut/dut_service/vsomeip.json" \
+        VSOMEIP_APPLICATION_NAME=tc8-dut \
+        VSOMEIP_BASE_PATH="$base" \
+        "$@" "$DUT_BIN" >"$boot_log" 2>&1
+    status=$?
+    if [ "$status" -eq 137 ]; then
+        echo "FAIL: tc8-dut did not end within 5 s of SIGTERM" >&2
+        tail -20 "$boot_log" >&2
+        exit 1
+    fi
+}
+
+boot_dut "$log" "$work"
 
 if ! grep -q "registered (domain=" "$log"; then
     echo "FAIL: tc8-dut did not register its ETS service" >&2
@@ -56,13 +76,7 @@ fi
 # Own base-path so it never collides with the server-mode app above.
 clog="$work/dut-client-only.log"
 mkdir -p "$work/co"
-timeout 5 env \
-    TC8_DUT_CLIENT_ONLY=1 \
-    COMMONAPI_CONFIG="$ROOT/dut/dut_service/commonapi.ini" \
-    VSOMEIP_CONFIGURATION="$ROOT/dut/dut_service/vsomeip.json" \
-    VSOMEIP_APPLICATION_NAME=tc8-dut \
-    VSOMEIP_BASE_PATH="$work/co" \
-    "$DUT_BIN" >"$clog" 2>&1
+boot_dut "$clog" "$work/co" TC8_DUT_CLIENT_ONLY=1
 
 if ! grep -q "client-only mode" "$clog"; then
     echo "FAIL: TC8_DUT_CLIENT_ONLY did not engage client-only mode" >&2

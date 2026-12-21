@@ -635,6 +635,9 @@ if(TARGET tc8-dut)
     add_test(NAME ets_event_sink_boot
         COMMAND ${PROJECT_SOURCE_DIR}/scripts/ets-event-sink-boot-check.sh
                 $<TARGET_FILE:tc8-dut>)
+    # Two boots of at most 10 s each (5 s, then 5 s after SIGTERM); the bound is
+    # what ends the test if the script itself is ever made to wait unbounded again.
+    set_tests_properties(ets_event_sink_boot PROPERTIES TIMEOUT 60)
 endif()
 
 # Golden-output gate for `tc8-harness decode-pcap`, the documentation-site pcap
