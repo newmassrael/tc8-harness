@@ -6,22 +6,26 @@ name: workflow-hygiene
 # workflow's `paths-ignore` skips pushes touching only pcap-refresh.yml, which
 # is one of the three self-hosted workflows this gate exists to watch.
 #
-# Today it enforces one invariant: a job that is not provably on a
-# GitHub-hosted runner may only be reached by events requiring repository WRITE
-# access. See tools/workflow_runner_audit.py for the reasoning and its honest
-# scope. Further whole-file workflow invariants belong here too.
+# It checks that every workflow parses as GitHub reads it (actionlint), and it
+# enforces this repository's own invariants on top: a job that is not provably
+# on a GitHub-hosted runner may only be reached by events requiring repository
+# WRITE access (tools/workflow_runner_audit.py has the reasoning and its honest
+# scope), every --log-dir is created first, and every job is bounded. Further
+# whole-file workflow invariants belong here too.
 
 on:
   push:
     branches: [main]
     paths:
       - '.github/workflows/**'
+      - '.github/actionlint.yaml'
       - 'tools/workflow_runner_audit.py'
       - 'tools/workflow_budget_audit.py'
   pull_request:
     branches: [main]
     paths:
       - '.github/workflows/**'
+      - '.github/actionlint.yaml'
       - 'tools/workflow_runner_audit.py'
       - 'tools/workflow_budget_audit.py'
   workflow_dispatch: {}
@@ -48,6 +52,25 @@ jobs:
 
       - name: Install PyYAML
         run: python3 -m pip install --quiet --disable-pip-version-check pyyaml
+
+      - name: Workflow syntax and expression check (actionlint)
+        # GitHub judges a workflow file only when an event starts it, and a file
+        # it cannot read fails as a run with no jobs, after the push. On
+        # 2026-12-22 an expression in a step's `shell:` (where no context is
+        # available) failed three workflows that way. actionlint reads the files
+        # as GitHub does: syntax, which context each key may use, runner labels,
+        # and shellcheck over every bash `run:` block. The release is pinned by
+        # version and checked against its published sha256.
+        env:
+          ACTIONLINT_VERSION: 1.7.12
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          tarball="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$tarball" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$tarball"
+          echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/$tarball" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint"
 
       - name: Gate self-test
         # Runs FIRST: a scan that passes because the analyzer was broken is a

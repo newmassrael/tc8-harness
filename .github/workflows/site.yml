@@ -47,13 +47,13 @@ jobs:
           mkdir -p site/src/data/pcap site/src/data/auto_messages
           if [ -d .pcap-overlay/site/src/data/pcap ]; then
             cp -r .pcap-overlay/site/src/data/pcap/. site/src/data/pcap/
-            echo "overlaid $(ls site/src/data/pcap | wc -l) capture file(s)"
+            echo "overlaid $(find site/src/data/pcap -mindepth 1 -maxdepth 1 ! -name '.*' | wc -l) capture file(s)"
           else
             echo "pcap-data branch empty or absent; skipping overlay"
           fi
           if [ -d .pcap-overlay/site/src/data/auto_messages ]; then
             cp -r .pcap-overlay/site/src/data/auto_messages/. site/src/data/auto_messages/
-            echo "overlaid $(ls site/src/data/auto_messages | wc -l) auto-message file(s)"
+            echo "overlaid $(find site/src/data/auto_messages -mindepth 1 -maxdepth 1 ! -name '.*' | wc -l) auto-message file(s)"
           fi
 
       - name: Set up Python

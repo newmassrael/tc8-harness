@@ -1,0 +1,7 @@
+# actionlint's configuration (workflow-hygiene.yml runs it). The self-hosted
+# runners' custom label is declared here so that actionlint reads it as a label
+# rather than a typo; tools/workflow_runner_audit.py decides who may reach a
+# job that runs on one.
+self-hosted-runner:
+  labels:
+    - netns
