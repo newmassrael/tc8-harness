@@ -72,13 +72,15 @@ jobs:
         # rather than per-category chunks, so cross-case state
         # (port-quad reuse, per-case fixture respawn) is exercised the
         # way a certification run would see it.
-        shell: ${{ github.workspace }}/scripts/tc8-env --privileged script {0}
+        shell: bash
         run: |
+          scripts/tc8-env --privileged script /dev/stdin <<'EOF'
           dut/env/orchestrator/target/debug/tc8-orchestrator \
             --topology lwip-tap \
             --junit-xml reports/junit-lwip-sweep.xml \
             --log-dir sweep-logs/full \
             $(dut/lwip_dut/sweep-cases.sh)
+          EOF
 
       - name: Assert the registered platform known-fails (--known-fail)
         # The sweep above EXCLUDES every platform_known_fail case
@@ -99,14 +101,16 @@ jobs:
         # which platform's claims this stage is asserting, and
         # tools/negative_coverage_audit.py reads that pairing to decide
         # whether a claim may account for a fail final at all.
-        shell: ${{ github.workspace }}/scripts/tc8-env --privileged script {0}
+        shell: bash
         run: |
+          scripts/tc8-env --privileged script /dev/stdin <<'EOF'
           dut/env/orchestrator/target/debug/tc8-orchestrator \
             --topology lwip-tap \
             --inventory-overrides dut/lwip_dut/inventory_overrides.json \
             --junit-xml reports/junit-lwip-known-fail.xml \
             --log-dir sweep-logs/known-fail \
             --known-fail
+          EOF
 
       - name: Run testability-backend TCP slice (--dut-control testability)
         # The full sweep above drives the in-house opcode UT backend. This
@@ -118,14 +122,16 @@ jobs:
         # capabilities (kernel-state probe / OOB receive / SYN-SENT open)
         # conditioning-skip honestly rather than fail. TCP carries every
         # seam case (driveSeam* is TCP-only), so the grep is the slice.
-        shell: ${{ github.workspace }}/scripts/tc8-env --privileged script {0}
+        shell: bash
         run: |
+          scripts/tc8-env --privileged script /dev/stdin <<'EOF'
           dut/env/orchestrator/target/debug/tc8-orchestrator \
             --topology lwip-tap \
             --dut-control testability \
             --junit-xml reports/junit-lwip-sweep-testability.xml \
             --log-dir sweep-logs/testability \
             $(dut/lwip_dut/sweep-cases.sh | grep '^TCP_')
+          EOF
 
       - name: Upload JUnit reports
         if: always()

@@ -203,8 +203,9 @@ jobs:
         #     timer and skews the interval (see that step).
         # When the harness later runs against a strict-RFC DUT, drop
         # the second flag — the marked cases land green there.
-        shell: ${{ github.workspace }}/scripts/tc8-env --privileged script {0}
+        shell: bash
         run: |
+          scripts/tc8-env --privileged script /dev/stdin <<'EOF'
           # run-isolated.sh runs the single-pc orchestrator in a PRIVATE net + mount
           # namespace so its tc8-* netns/veths cannot collide with a concurrent
           # orchestrator on the same host (e.g. an OEM conformance run driving the
@@ -219,6 +220,7 @@ jobs:
             $(./build/tc8-harness test --list-cases \
                 --exclude-deferred --exclude-platform-known-fail --exclude-serial \
               | awk '/^  [A-Z]/{print $1}')
+          EOF
 
       - name: Run timing-cadence cases serially (--workers 1 + JUnit)
         # Cases marked `timing_serial:true` in inventory_overrides.json verify a
@@ -229,8 +231,9 @@ jobs:
         # them alone gives the DUT the host's CPU so it emits on time, mirroring a
         # conformance lab's dedicated DUT. Separate JUnit file (junit_emit_xml
         # clobbers); dorny/test-reporter globs reports/junit-*.xml.
-        shell: ${{ github.workspace }}/scripts/tc8-env --privileged script {0}
+        shell: bash
         run: |
+          scripts/tc8-env --privileged script /dev/stdin <<'EOF'
           dut/env/orchestrator/run-isolated.sh \
             dut/env/orchestrator/target/debug/tc8-orchestrator \
             --workers 1 \
@@ -239,16 +242,19 @@ jobs:
             $(./build/tc8-harness test --list-cases \
                 --only-serial \
               | awk '/^  [A-Z]/{print $1}')
+          EOF
 
       - name: Run negative curated set (--workers 4)
-        shell: ${{ github.workspace }}/scripts/tc8-env --privileged script {0}
+        shell: bash
         run: |
+          scripts/tc8-env --privileged script /dev/stdin <<'EOF'
           dut/env/orchestrator/run-isolated.sh \
             dut/env/orchestrator/target/debug/tc8-orchestrator \
             --workers 4 \
             --junit-xml reports/junit-smoke-negative.xml \
             --log-dir smoke-logs/negative \
             --negative
+          EOF
 
       - name: Assert the registered platform known-fails (--known-fail)
         # Every step above passes --exclude-platform-known-fail, so the reference
@@ -263,8 +269,9 @@ jobs:
         # default: it declares WHICH platform's claims this stage asserts, and
         # tools/negative_coverage_audit.py reads that pairing to decide whether a
         # claim may account for a fail final at all.
-        shell: ${{ github.workspace }}/scripts/tc8-env --privileged script {0}
+        shell: bash
         run: |
+          scripts/tc8-env --privileged script /dev/stdin <<'EOF'
           dut/env/orchestrator/run-isolated.sh \
             dut/env/orchestrator/target/debug/tc8-orchestrator \
             --workers 1 \
@@ -272,6 +279,7 @@ jobs:
             --junit-xml reports/junit-smoke-known-fail.xml \
             --log-dir smoke-logs/known-fail \
             --known-fail
+          EOF
 
       # Topology-profile regression: the external / ssh-remote profiles
       # are exercised against the self-contained netns fixtures in
@@ -292,8 +300,9 @@ jobs:
       # started DHCP on it and removed the address, and the SSH probe timed out
       # (3 of the scheduled runs at a33338a4).
       - name: Topology profile regression — external (netns fixture)
-        shell: ${{ github.workspace }}/scripts/tc8-env --privileged script {0}
+        shell: bash
         run: |
+          scripts/tc8-env --privileged script /dev/stdin <<'EOF'
           dut/env/orchestrator/run-isolated.sh \
             dut/env/orchestrator/target/debug/tc8-orchestrator \
             --topology external \
@@ -301,10 +310,12 @@ jobs:
             --junit-xml reports/junit-smoke-topology-external.xml \
             --log-dir smoke-logs/topology-external \
             ICMPv4_TYPE_08 UDP_INTRODUCTION_03
+          EOF
 
       - name: Topology profile regression — ssh-remote (netns fixture)
-        shell: ${{ github.workspace }}/scripts/tc8-env --privileged script {0}
+        shell: bash
         run: |
+          scripts/tc8-env --privileged script /dev/stdin <<'EOF'
           dut/env/orchestrator/run-isolated.sh \
             dut/env/orchestrator/target/debug/tc8-orchestrator \
             --topology ssh-remote \
@@ -312,6 +323,7 @@ jobs:
             --junit-xml reports/junit-smoke-topology-ssh-remote.xml \
             --log-dir smoke-logs/topology-ssh-remote \
             SOMEIPSRV_FORMAT_01 ICMPv4_TYPE_08
+          EOF
 
       # lwIP DUT regression: the in-repo embedded-stack DUT
       # (dut/lwip_dut/, --topology lwip-tap) drives a real non-Linux
@@ -482,8 +494,9 @@ jobs:
         run: ctest --test-dir build-lwip-dut --output-on-failure --no-tests=error
 
       - name: lwIP DUT regression (tap fixture)
-        shell: ${{ github.workspace }}/scripts/tc8-env --privileged script {0}
+        shell: bash
         run: |
+          scripts/tc8-env --privileged script /dev/stdin <<'EOF'
           dut/env/orchestrator/target/debug/tc8-orchestrator \
             --topology lwip-tap \
             --junit-xml reports/junit-smoke-lwip-dut.xml \
@@ -565,6 +578,7 @@ jobs:
             TCP_CALL_RECEIVE_05_NEG TCP_CALL_RECEIVE_05_NEG2 \
             TCP_FLAGS_INVALID_01_NEG TCP_CLOSING_03_NEG TCP_CLOSING_13_NEG \
             TCP_UNACCEPTABLE_02_NEG TCP_UNACCEPTABLE_10_NEG
+          EOF
 
       # Observable ETH INTERFACE_DOWN/UP service primitive check (PRS_TPSP
       # §6.10). A Topology-2 dual-veth netns + the standalone tc8-utm:
@@ -574,8 +588,8 @@ jobs:
       # so the probe asserts the effect, not just E_OK. The one testability SP
       # with no TC8-case driver, verified here against the deployable UTM. ~5 s.
       - name: Testability ETH SP observable check
-        shell: ${{ github.workspace }}/scripts/tc8-env --privileged script {0}
-        run: dut/env/testability-eth-sp-check.sh
+        shell: bash
+        run: scripts/tc8-env --privileged run -- dut/env/testability-eth-sp-check.sh
 
       # Observable IP STATIC_ADDRESS / STATIC_ROUTE service primitive check
       # (PRS_TPSP §6.10). The same Topology-2 dual-veth netns + standalone tc8-utm:
@@ -585,8 +599,8 @@ jobs:
       # The E_OK assignment path the hermetic unit tests skip (a privileged write
       # would mutate the build host), verified here against the deployable UTM. ~5 s.
       - name: Testability IP STATIC SP observable check
-        shell: ${{ github.workspace }}/scripts/tc8-env --privileged script {0}
-        run: dut/env/testability-ip-static-check.sh
+        shell: bash
+        run: scripts/tc8-env --privileged run -- dut/env/testability-ip-static-check.sh
 
       # Observable IPv6 STATIC_ADDRESS / STATIC_ROUTE service primitive check
       # (PRS_TPSP §6.10, GID 0x06). The IPv6 mirror of the IP STATIC check above:
@@ -596,8 +610,8 @@ jobs:
       # observed here (the IPv4 testability transport cannot self-observe an IPv6 addr).
       # The E_OK path the hermetic unit tests skip, verified against the deployable UTM.
       - name: Testability IPv6 STATIC SP observable check
-        shell: ${{ github.workspace }}/scripts/tc8-env --privileged script {0}
-        run: dut/env/testability-ipv6-static-check.sh
+        shell: bash
+        run: scripts/tc8-env --privileged run -- dut/env/testability-ipv6-static-check.sh
 
       # Where did the time go? A run that hits `timeout-minutes` reports only
       # that it did: the job goes orange, every remaining step reads "skipped",

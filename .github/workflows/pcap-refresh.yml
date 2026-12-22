@@ -58,8 +58,9 @@ jobs:
         # see smoke-test.yml comment) fail without aborting the refresh
         # — the pcap files are still produced and useful for the page
         # timeline regardless of pass/fail outcome.
-        shell: ${{ github.workspace }}/scripts/tc8-env --privileged script {0}
+        shell: bash
         run: |
+          scripts/tc8-env --privileged script /dev/stdin <<'EOF'
           dut/env/orchestrator/target/debug/tc8-orchestrator \
             --workers 4 \
             --log-dir pcap-logs \
@@ -67,6 +68,7 @@ jobs:
             $(./build/tc8-harness test --list-cases --exclude-deferred \
               | awk '/^  [A-Z]/{print $1}') || true
           echo "captured $(ls pcap-logs/*.pcap 2>/dev/null | wc -l) pcap file(s)"
+          EOF
 
       - name: Pull pcap-data branch
         uses: actions/checkout@v5
